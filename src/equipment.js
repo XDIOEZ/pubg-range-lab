@@ -21,7 +21,7 @@ function savedKit(g,slot,i) {
   const w=weapons[slot.gun]
   const active=g.w===w&&matches(slot.kit,g.kit)
   const locked=g.combat&&w.utility
-  const apply=choice('use',i,head+'<span>'+w.name+'<small>'+(locked?'仅限纸靶':opticName(w,slot.kit.scope)+' · '+capacity(w,slot.kit.mag)+' 发')+'</small></span>',active,locked)
+  const apply=choice('use',i,head+'<span>'+w.name+'<small>'+(locked?'仅限练习':opticName(w,slot.kit.scope)+' · '+capacity(w,slot.kit.mag)+' 发')+'</small></span>',active,locked)
   return '<div>'+apply+'<button title="覆盖方案 '+name+'" aria-label="覆盖方案 '+name+'" data-store="'+i+'">存入</button></div>'
 }
 export function equipment(g,category=family(g.w)){
@@ -35,7 +35,7 @@ export function equipment(g,category=family(g.w)){
     '<div class="group guns">'+weapons.map((a,i)=>family(a)===category?choice('gun',i,a.name,w===a):'').join('')+'</div>'+
     '<div class="current"><strong>'+w.name+'</strong><small>'+w.fireModes.map(x=>modeNames[x]).join(' / ')+'</small><button data-open="data">查看参数</button></div>'+
     '<div class="line">'+[['基础伤害',w.pellets>1?w.damage+'×'+w.pellets:w.damage],['发 / 分钟',w.simulatedSpeed?'—':rpm(w)],['初速 m/s',w.simulatedSpeed?'—':w.speed],['弹匣容量',g.capacity]].map(([name,value])=>'<div><strong>'+value+'</strong>'+name+'</div>').join('')+'</div>'+
-    (w.utility?'<p class="hint">'+w.note+' 仅限纸靶练习。</p>':
+    (w.utility?'<p class="hint">'+w.note+' 仅限人形靶练习。</p>':
       '<h3>快速配装</h3><div class="group presets">'+presetNames.map((n,i)=>presetFor(w,kitFor(w,i))===i?choice('preset',i,n,i===preset):'').join('')+'</div>'+
       '<div class="grid">'+Object.keys(labels).map(key=>attachment(w,k,key)).join('')+'</div>'+
       '<div class="effect"><span>垂直减幅 <b>'+percent(v)+'</b></span><span>水平减幅 <b>'+percent(h)+'</b></span><span>空仓换弹 <b>'+number(loadTime(w,k.mag,true))+' 秒</b></span><button data-open="tune">校准后坐力</button></div>')+

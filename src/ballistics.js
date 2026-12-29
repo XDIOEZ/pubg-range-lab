@@ -55,7 +55,7 @@ export function drop(w,d,zero=100) {
   if(w.simulatedSpeed)return 0
   return 4.9*(w.dropScale??1)*(travel(w,d)**2-(zero?travel(w,zero)**2*d/zero:0))
 }
-export const zoneName={head:'头部',neck:'颈部',upper:'上胸',body:'中胸',abdomen:'腹部',pelvis:'腰部',leg:'腿部'}
+export const zoneName={head:'头部',neck:'颈部',upper:'上胸',body:'中胸',abdomen:'腹部',pelvis:'腰部',leg:'腿部',arm:'手臂'}
 export function sample(points,x) {
   if(!points?.length)return 1
   if(x<=points[0][0])return points[0][1]
@@ -71,22 +71,12 @@ export function sample(points,x) {
 export function damage(w,d,zone,armor) {
   if(d>(w.maxRange||Infinity)||w.utility)return 0
   const neck=zone==='neck',head=zone==='head'||neck
-  const typeFactor=head?w.body.head:zone==='pelvis'?w.body.pelvis:zone==='leg'?(w.body.leg??.9):w.body.torso
-  const bone=neck?.75:zone==='upper'?1.1:zone==='abdomen'?.95:zone==='leg'?.55:1
-  return w.damage*sample(w.falloff,d)*typeFactor*bone*(zone==='leg'?1:[1,.7,.6,.45][armor])
-}
-// 靶面的轮廓和命中区域共用同一组米制坐标。原点是胸靶中心。
-export const plate=[[-.205,-.55],[.205,-.55],[.255,.135],[.18,.22],[.102,.24],[.102,.456],[.063,.495],[-.063,.495],[-.102,.456],[-.102,.24],[-.18,.22],[-.255,.135]]
-export function zoneAt(x,y){
-  const a=Math.abs(x)
-  if(y<-.55||y>.495)return ''
-  if(y>=.24)return a>.102-Math.max(0,y-.456)?'':y>=.278?'head':'neck'
-  const half=y>.22?lerp(.18,.102,(y-.22)/.02):y>.135?lerp(.255,.18,(y-.135)/.085):lerp(.205,.255,(y+.55)/.685)
-  if(a>half)return ''
-  return y>.10?'upper':y>-.11?'body':y>-.33?'abdomen':'pelvis'
+  const limb=zone==='leg'||zone==='arm'
+  const typeFactor=head?w.body.head:zone==='pelvis'?w.body.pelvis:limb?w.body[zone]:w.body.torso
+  const bone=neck?.75:zone==='upper'?1.1:zone==='abdomen'?.95:limb?.55:1
+  return w.damage*sample(w.falloff,d)*typeFactor*bone*(limb?1:[1,.7,.6,.45][armor])
 }
 export const centreY=1.36
-export const laneStep=d=>clamp(d*.29,2.65,3.45)
 // 固定种子生成急停路线。用绝对时间采样，显示、跟枪和在途子弹可独立查询同一位置。
 function makeRoute(){
   let seed=49300,from=0,start=0
@@ -105,7 +95,7 @@ function makeRoute(){
 }
 const route=makeRoute()
 export function laneX(i,mode,d,t,speed,motion=0) {
-  if(mode!==1)return i*laneStep(d)
+  if(mode!==1)return i
   const edge=Math.min(7,d*.48)
   const distance=t*speed
   if(motion===2)return 1.1*Math.sin(distance/1.1)
@@ -120,25 +110,12 @@ export function laneX(i,mode,d,t,speed,motion=0) {
   }
   return edge*2/Math.PI*Math.asin(Math.sin(distance*Math.PI/(edge*2)))
 }
-export function shot(w,d,x,y,yaw,pitch,zero,now) {
-  const distance=d/Math.max(.1,Math.cos(yaw))
-  return { x:x+Math.tan(yaw)*d, y:y+Math.tan(pitch)*distance-drop(w,distance,zero)-centreY,
-    d:distance, at:now+travel(w,distance) }
-}
-export function impact(b,lanes,mode,d,speed,motion) {
-  let dx=Infinity, index=0
-  for(const i of lanes){
-    const delta=b.x-laneX(i,mode,d,b.at,speed,motion)
-    if(Math.abs(delta)<Math.abs(dx)){dx=delta;index=i}
-  }
-  return {dx,dy:b.y,index,zone:zoneAt(dx,b.y)}
-}
 // 原始速度不是角度。分枪曲线决定相对走势，首发、连发和左右偏移分别允许实测校准。
 export function recoil(w,kit,crouch,burst,drift,scale,random=Math.random,tune={}) {
   const [v,h]=modifiers(w,kit)
   const [,hs,min,bias,pose]=w.kick
   const spec=w.recoil||{},jitter=spec.variation??.1
-  const k=scale*(crouch?pose:spec.stand??1)*degree
+  const k=scale*(crouch==='prone'?(spec.prone??pose*.8):crouch?pose:spec.stand??1)*degree
   if(burst%Math.max(1,spec.switch??2)===0)drift=random()*2-1+bias
   const climb=1+Math.min(.2,(spec.climb??.7)*burst*.018)
   const vertical=burst?climb*(tune.vertical??1):1.55*(tune.first??1)

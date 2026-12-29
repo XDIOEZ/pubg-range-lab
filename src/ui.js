@@ -1,11 +1,13 @@
-import {weapons,modes,motionNames,distances,rpm,modifiers,cm360,travel,drop,damage,plate,zoneName,degree} from './ballistics.js'
+import {weapons,modes,motionNames,distances,rpm,modifiers,cm360,travel,drop,damage,scopes,zoneName,degree} from './ballistics.js'
 import {defaults,Session} from './session.js'
 import {equipment,tuneRows} from './equipment.js'
 import {opticName,zoomFov} from './arsenal.js'
+import {plotHumans} from './poseplot.js'
 import {reviewTip} from './review.js'
 import {excludedWeapons} from './catalog.js'
 export const $=s=>document.querySelector(s)
 const paths={
+ team:'M9 3a3.6 3.6 0 1 0 .01 0M2 20v-2a7 5 0 0 1 14 0v2M16 4a3.4 3.4 0 0 1 0 6.6M18 13q5 1 4 7',
  battle:'M12 2 3 6v5q0 7 9 11 9-4 9-11V6zM8 12h8M12 8v8',
  listen:'M3 16v-4a9 9 0 0 1 18 0v4M3 13h4v8H5q-2 0-2-2zm18 0h-4v8h2q2 0 2-2z',
  camera:'M3 7h4l2-3h6l2 3h4v13H3ZM12 10a3.5 3.5 0 1 0 .01 0',
@@ -52,17 +54,20 @@ export function showPanel(page,g){
     root.innerHTML=tuneRows(g,row)
     drawPattern(g)
   }else if(page==='target'){
-    root.innerHTML='<h3>训练模式</h3>'+picks('mode',modes,p.mode)+
+    root.innerHTML='<div class="current"><h3>训练模式</h3><button id="vssPractice">VSS · 300 米练习</button></div>'+picks('mode',modes,p.mode)+
+      (p.mode!==3?'<h3>人形姿态</h3>'+picks('posture',['混合','站立','蹲姿','卧姿'],p.posture)+
+        '<h3>排列方式</h3>'+picks('layout',p.mode===2?['全场多排','单排']:['全场多排','单排','单人'],p.layout)+
+        '<p class="hint">多排覆盖 10–300 米，主排决定起始瞄准位置。站姿跑动，蹲姿慢行，卧姿匍匐。切换靶请命中黄色标记的人形。</p>':'')+
       (p.mode===1?'<h3>移动轨迹</h3>'+picks('motion',motionNames,p.motion)+row('speed','移速（米/秒）',p.speed,1,8,.5)+
       '<h3>单轮时长</h3>'+picks('seconds',['不限时','30 秒','60 秒'],p.duration/30):'')+
       (p.mode===3?'<p class="hint">两波共 5 名对手。橙色提示表示对方即将开火。C 蹲在掩体后隐蔽，A / D 横移，换枪会重开本轮。对手射击节奏和伤害为训练设定。</p>':'')+
-      '<h3>靶距（米）</h3>'+picks('range',distances.slice(0,p.mode===3?4:undefined).map(x=>x+' m'),distances.indexOf(g.d))+
+      '<h3>'+(p.mode!==3&&!p.layout?'主排距离':'起始靶距')+'（米）</h3>'+picks('range',distances.slice(0,p.mode===3?4:undefined).map(x=>x+' m'),distances.indexOf(g.d))+
       '<h3>头盔与防弹衣</h3>'+picks('armor',['无护甲','一级','二级','三级'],p.armor)+
       '<h3>瞄具归零（准星与弹着点重合的距离）</h3>'+picks('zeroIndex',['无归零','100 米','200 米','300 米'],p.zero/100)+
       line([['飞行时间',Math.round(travel(w,d)*1000)+' ms'],['低于准星',number(drop(w,d,p.zero)*100)+' cm'],['中胸伤害',number(damage(w,d,'body',p.armor))],['头部伤害',number(damage(w,d,'head',p.armor))]])+
-      '<p class="hint">负数表示落点高于准星。训练靶分头、颈、上胸、中胸、腹、腰六区，护甲不损耗。</p>'
+      '<p class="hint">负数表示落点高于准星。表中为起始距离的参考值，行走后按实时位置判定。Page Up / Down 可调归零，Home 回到起点。</p>'
   }else if(page==='input'){
-    root.innerHTML='<h3>端游鼠标设置</h3>'+row('dpi','鼠标 DPI',p.dpi,100,16000,50)+row('fov','水平视野（°）',p.fov,80,103)+row('sens','常规灵敏度',p.sens,0,100)+row('vertical','垂直灵敏度',p.vertical,.5,2,.01)+
+    root.innerHTML='<h3>行走与姿态</h3><p class="hint">WASD 自由移动，Shift 按住跑步，C 蹲起，Z 卧倒或起身，F 换视角，Q / E 换肩。Home 返回起点，T 重新训练。</p><h3>端游鼠标设置</h3>'+row('dpi','鼠标 DPI',p.dpi,100,16000,50)+row('fov','水平视野（°）',p.fov,80,103)+row('sens','常规灵敏度',p.sens,0,100)+row('vertical','垂直灵敏度',p.vertical,.5,2,.01)+
       '<h3>分镜灵敏度</h3>'+scopes.map((name,i)=>row('s'+i,name,p.scoped[i],0,100)).join('')+
       '<h3>实测校准</h3><p id="cm" class="hint"></p>'+
       '<div class="row"><label for="measured">常规转一圈（厘米）</label><input id="measured" type="number" min="1" max="500" step=".01" placeholder="选填"><button class="minor" style="margin:0" id="applyCm">校准</button></div>'+
@@ -87,11 +92,11 @@ export function showPanel(page,g){
       (p.mode===1?'<p>'+motionNames[p.motion]+' · '+number(s.elapsed)+' 秒 · 跟枪覆盖率 '+(s.elapsed?Math.round(100*s.tracked/s.elapsed):0)+'%</p>':'')+
       (s.compare?'<p class="hint" id="comparison"></p>':'')+
       '<p class="tip">'+(w.utility?'本次为道具模拟，独立统计命中，不计伤害。':reviewTip(s))+'</p>'+
-      '<canvas id="plot" width="960" height="480"></canvas><p class="hint">'+(s.shots?'红色为头部，黄色为其他命中，灰色为脱靶。坐标相对各靶胸心，超出画面的点显示在边缘。':'先开火，再按 Esc 查看落点。')+'</p>'+
-      (s.log.length?table(['弹序','命中区域','横偏 cm','纵偏 cm','伤害'],s.log.slice(-5).reverse().map(a=>[a.number,zoneName[a.zone]||'脱靶',number(a.dx*100),number(a.dy*100),number(a.amount)])):'')+
+      '<canvas id="plot" width="960" height="480"></canvas><p class="hint">'+(s.shots?'红色为头部，黄色为其他命中，灰色为脱靶。弹着点按姿态对齐到示意人形，表格记录相对胸心的偏移。':'先开火，再按 Esc 查看落点。')+'</p>'+
+      (s.log.length?table(['距离 m','命中区域','横偏 cm','纵偏 cm','伤害'],s.log.slice(-5).reverse().map(a=>[a.index===-1?'—':number(a.distance),zoneName[a.zone]||(a.blocked?'遮挡':'脱靶'),number(a.dx*100),number(a.dy*100),number(a.amount)])):'')+
       '<button class="minor" id="newRound">清空本轮记录</button>'
     if(s.compare)$('#comparison').textContent=s.compare
-    plot(s.log)
+    plotHumans($('#plot'),s.log)
   }else{
     const [v,h]=modifiers(w,k)
     const db='https://pubgplanet.com/wiki/weapons/'
@@ -108,7 +113,7 @@ export function showPanel(page,g){
       '参考 '+link('https://pubg.innerpulse.net/weapons/','PUBG Almanac')+' 的配件、换弹与瞄具数据，以及官方 '+link('https://www.pubg.com/en/news/9926','41.1 握把调整')+'。</p>'+
       '<p class="hint">'+(w.horizontal?.length?'本枪使用 '+w.horizontal.length+' 个公开后坐曲线采样点，按相对变化模拟左右偏移。':'本枪没有完整横向曲线，偏移按已有字段估算。')+
       '没有可核验的完整逐发后坐力算法。上跳角度、横向随机、回正、散布、部分换弹和开镜过渡均为模拟。可在配装面板逐枪校准。</p>'+
-      '<p class="hint">灵敏度按 '+link('https://www.reddit.com/r/PUBATTLEGROUNDS/comments/1jb1fb6/','玩家测算')+' 换算，浏览器输入可能有偏差。纸靶区域边界是近似划分。</p>'+
+      '<p class="hint">灵敏度按 '+link('https://www.reddit.com/r/PUBATTLEGROUNDS/comments/1jb1fb6/','玩家测算')+' 换算，浏览器输入可能有偏差。头颈、躯干和四肢按三维骨骼近似判定，衣物、背包和武器不参与命中。</p>'+
       '<h3>GitHub 实现参考</h3><p class="hint">'+[['Swaggy-nick/pubg-aim-trainer/blob/main/pc.html','快捷切镜'],['whj1677/pubg-sensitivity-lab','跟枪计时'],['Lokx-x/pubg-sensitivity-calculator','灵敏度换算'],['okanon/pubg-damage-calculator','分区伤害']].map(([repo,name])=>link('https://github.com/'+repo,name)).join(' · ')+'</p>'+
       '<p class="hint">场景使用 '+['rock_ground_02','concrete','kloofendal_48d_partly_cloudy'].map((id,i)=>link('https://polyhaven.com/a/'+id,['地表','混凝土','天空'][i])).join('、')+'（Poly Haven，CC0）。</p>'
   }
@@ -143,21 +148,4 @@ export function drawPattern(g){
     sim.advance(Math.max(0,sim.next-sim.t))
   }
   ctx.fillStyle='#f9d68c';ctx.fillText('模拟上扬 '+number(top)+'°',20,34)
-}
-function plot(log) {
-  const ctx=$('#plot').getContext('2d')
-  ctx.translate(480,240)
-  ctx.strokeStyle='#52697455';ctx.lineWidth=1
-  for(let x=-480;x<=480;x+=40){
-    ctx.beginPath();ctx.moveTo(x,-240);ctx.lineTo(x,240);ctx.moveTo(-480,x);ctx.lineTo(480,x);ctx.stroke()
-  }
-  ctx.beginPath();plate.forEach(([x,y])=>ctx.lineTo(x*400,-y*400));ctx.closePath()
-  ctx.fillStyle='#32414a';ctx.fill()
-  ctx.strokeStyle='#f6f9fa66';ctx.lineWidth=2;ctx.stroke()
-  for(const r of [40,80]){ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.stroke()}
-  for(const a of log.flatMap(b=>b.pellets||[b])){
-    ctx.beginPath();ctx.arc(Math.min(471,Math.max(-471,a.dx*400)),Math.min(231,Math.max(-231,-a.dy*400)),8,0,Math.PI*2)
-    ctx.fillStyle=a.zone==='head'?'#ff6649':a.zone?'#ffc242':'#b0baca';ctx.fill()
-    ctx.strokeStyle='#050f17';ctx.stroke()
-  }
 }

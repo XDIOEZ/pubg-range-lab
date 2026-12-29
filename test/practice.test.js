@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {weapons,capacity,modifiers,recoil,centreY} from '../src/ballistics.js'
+import {weapons,capacity,modifiers,recoil} from '../src/ballistics.js'
 import {kitFor,slotKit,useSlot,restore} from '../src/arsenal.js'
 import {Session,defaults} from '../src/session.js'
-import {Combat,enemyAt,obstructed} from '../src/combat.js'
+import {trace,pointOn} from '../src/field.js'
+import {enemyAt,obstructed} from '../src/combat.js'
 const use=(slug,overrides={},events)=>new Session({...structuredClone(defaults),gun:weapons.findIndex(w=>w.slug===slug),...overrides},events,()=>.5)
 const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,a+' differs from '+b)
 
@@ -39,8 +40,14 @@ test('点射松开仍打完，泵动、双射速和霰弹计数独立',()=>{
     assert.equal(g.stats.shots,slug==='m16a4'?3:2)
     assert.equal(g.fireMode,'burst')
   }
-  const g=use('dbs',{calibration:0}) // 固定两发均命中，单独核对弹丸计数和泵动。
-  g.pull();g.advance(.13);g.pull();g.advance(.22);g.pull()
+  const g=use('dbs',{calibration:0})
+  g.pull();g.advance(.13)
+  // 第一发已击倒正中人物，第二发对准同排蹲姿训练员。
+  assert.equal(g.stats.kills,1)
+  const aim=pointOn(g,g.people.find(o=>o.base===6.5))
+  g.yaw=Math.atan2(aim.x,-aim.z)+.02
+  g.pitch=Math.atan2(aim.y-g.floor-g.y,Math.hypot(aim.x,aim.z))
+  g.pull();g.advance(.22);g.pull()
   assert.equal(g.stats.shots,2);assert.equal(g.stats.hits,2);assert.equal(g.stats.log[0].pellets.length,9)
   g.advance(.24);g.pull();assert.equal(g.stats.shots,3)
   const mg=use('mg3');mg.cycle();mg.pull();mg.advance(1)
@@ -55,8 +62,12 @@ test('后坐力按站蹲、握把、首发和连发参数分开校准',()=>{
   close(kick(false,2,{horizontal:0}).dx,0)
 })
 test('实战掩体双向有效，角色上沿不算头部，能脱离遮挡并完成两波',()=>{
-  const g=new Combat(10)
-  const hit=(x,h,y=1.63,t=0)=>g.impact({x,y:h-centreY,fromX:0,fromY:y,at:t})
+  const game=use('m416',{mode:3})
+  const g=game.combat
+  const hit=(x,h,y=1.63,t=0)=>{
+    game.y=y;game.t=t
+    return trace(game,Math.atan2(x,10),Math.atan2(h-y,Math.hypot(10,x))).result
+  }
   assert.equal(hit(0,1.83).zone,'')
   assert.equal(hit(0,1.69).zone,'head')
   assert.equal(hit(0,1.36,1.09).blocked,true)

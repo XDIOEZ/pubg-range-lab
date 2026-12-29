@@ -1,0 +1,30 @@
+/* 镜外单独取景虚化，保留镜内场景和后绘制的命中提示。 */
+#scope:not(.vss) :is(.vss-housing,.vss-glass),#scope.vss #reticle,.zoom #scope.vss+#sight{display:none}
+#scope.vss{
+  --glass:64vmin;
+  width:var(--glass);height:var(--glass);
+  box-shadow:inset 0 0 .8vmin .15vmin #000c,inset 0 0 2.6vmin .5vmin #07121e8a,inset 0 0 8vmin #0e13222b;
+}
+#scope.vss:before{
+  content:"";position:absolute;left:50%;top:50%;width:100vw;height:100vh;translate:-50% -50%;
+  background:#1a0d091f;backdrop-filter:blur(clamp(3px,.56vmin,8px)) saturate(.86);
+  mask-image:radial-gradient(circle,transparent calc(var(--glass) / 2 - 1px),black calc(var(--glass) / 2));
+}
+.vss-housing{position:absolute;inset:-24%;filter:drop-shadow(0 .7vmin .8vmin #18030475)}
+.vss-housing:before{
+  content:"";position:absolute;width:36%;height:36%;bottom:-9%;left:-3%;border-radius:46%;transform:rotate(-34deg);
+  background:linear-gradient(100deg,#370806,#971919 12%,#f04a2e 40%,#a22212 78%,#310708);
+  box-shadow:inset 0 0 1vmin .45vmin #270805,inset 0 0 .2vmin 1vmin #110a09;filter:blur(.23vmin)
+}
+.vss-housing:after{
+  content:"";position:absolute;inset:0;border-radius:50%;
+  background:
+    radial-gradient(closest-side,#130c0b 67%,#1c1212 68%,#321611 69%,#190b09 70.6%,#4a0e07 70.9%,#0000 74%),
+    radial-gradient(closest-side,#330706b5 69%,#680d0945 76%,#ff6a490d 85%,#ff917419 94%,#6c100e4a 98%,#4c100fc9 99.5%,#e87155 100%),
+    conic-gradient(from -43deg,#c23d2c,#9f291d 14%,#b13025 33%,#8b1f18 46%,#a7251c 61%,#c33527 72%,#a42a21 85%,#c23d2c);
+  mask-image:radial-gradient(closest-side,transparent 67.1%,black 67.6%);
+}
+#scope .vss-glass{position:absolute;inset:0;width:100%;height:100%;fill:#131313}
+.vss-fine{fill:none;stroke:#141313;stroke-linejoin:miter}
+.vss-fine path{vector-effect:non-scaling-stroke;stroke-width:clamp(.9px,.14vmin,2px)}
+.vss-values{font:600 20px var(--num);text-anchor:middle}

@@ -1,7 +1,7 @@
 import * as T from 'three'
 import {Trainee} from './thirdperson.js'
 import {box,group,quad,label,batch,canvasMap,decal} from './mesh.js'
-import {enemyAt,cover,barricades,obstructed} from './combat.js'
+import {enemyAt,cover,barricades,obstructed,battleLine} from './combat.js'
 import {weapons,clamp} from './ballistics.js'
 const point=new T.Vector3()
 
@@ -16,7 +16,7 @@ export class Arena {
     this.life=document.querySelector('#hpFill')
   }
   build(){
-    this.root=group(this.scene)
+    this.root=group(this.scene,0,0,-battleLine)
     const stripes=decal(canvasMap(320,32,c=>{
       c.fillStyle='#202224';c.fillRect(0,0,320,32)
       c.fillStyle='#f5ae39'
@@ -73,15 +73,15 @@ export class Arena {
       const x=enemyAt(o,t)
       const step=(x-enemyAt(o,t-.03))/.11
       actor.root.position.set(x,0,-s.d)
-      actor.root.rotation.y=Math.PI+Math.atan2(s.x-x,s.d)
+      actor.root.rotation.y=Math.PI+Math.atan2(s.x-x,s.d+s.z+battleLine)
       actor.pose({t,strafe:clamp(-step,-1,1),kick:Math.max(0,1-(t-o.last)*6)})
-      point.set(x,2.05,-s.d).project(camera)
+      point.set(x,2.05,-o.d).project(camera)
       const eye=camera.position
-      tag.hidden=point.z>1||Math.abs(point.x)>.97||obstructed(fight.blocks,s.d,eye.x,eye.y,x,1.7,eye.z)
+      tag.hidden=point.z>1||Math.abs(point.x)>.97||obstructed(fight.blocks,s.d,eye.x,eye.y,x,1.7,eye.z+battleLine)
       if(tag.hidden)continue
       tag.style.left=(point.x*.5+.5)*100+'%'
       tag.style.top=(.5-point.y*.5)*100+'%'
-      tag.style.width=clamp(510/s.d*(1+s.aim*s.kit.scope),25,72)+'px'
+      tag.style.width=clamp(510/Math.hypot(s.x-x,s.z+o.d)*(1+s.aim*s.kit.scope),25,72)+'px'
       tag.firstChild.style.width=o.health+'%'
       tag.classList.toggle('warning',o.next-t<.72)
     }

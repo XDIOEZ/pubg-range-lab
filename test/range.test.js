@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {weapons,distances,cm360,modifiers,capacity,loadTime,rpm,zoneAt,travel,drop,damage,plate,recoil,laneStep,laneX,impact} from '../src/ballistics.js'
+import {weapons,distances,cm360,modifiers,capacity,loadTime,rpm,travel,drop,damage,recoil,laneX} from '../src/ballistics.js'
+import {trace,focusPerson,location} from '../src/field.js'
 import {Session,defaults} from '../src/session.js'
 const make=(setup={},events)=>new Session({...structuredClone(defaults),...setup},events)
 const close=(a,b,tolerance=1e-7)=>assert.ok(Math.abs(a-b)<tolerance,a+' ≠ '+b)
@@ -46,19 +47,21 @@ test('移动靶在弹着时刻判定，归零无下坠，飞行时间严格递�
       assert.ok(t>prev);prev=t
     }
     for(const d of [100,200,300])close(drop(w,d,d),0)
-    for(const d of distances) assert.ok(laneStep(d)*2<7)
+    for(const d of distances)assert.ok(Math.abs(laneX(0,1,d,1,3))<=7)
   }
   const w=weapons[0],at=travel(w,100)
   close(at,.121)
   close(drop(w,300,0),.8398404)
-  const b={x:0,y:0,at}
-  assert.equal(impact(b,[0],1,100,3).zone,'')
-  b.x=laneX(0,1,100,at,3)
-  assert.equal(impact(b,[0],1,100,3).zone,'body')
+  const g=make({mode:1,layout:2,range:5,speed:5})
+  const target=focusPerson(g)
+  assert.equal(trace(g,0,g.pitch).result.zone,'')
+  const yaw=Math.atan2(location(target,at,g.p.motion),100)
+  const hit=trace(g,yaw,g.pitch)
+  assert.ok(hit.result.zone)
+  close(hit.at,travel(w,hit.range))
 })
-test('六区伤害与靶面轮廓一致',()=>{
+test('人体分区伤害',()=>{
   const w=weapons[0]
-  assert.deepEqual([.36,.25,.16,0,-.2,-.44].map(y=>zoneAt(0,y)),['head','neck','upper','body','abdomen','pelvis'])
   close(damage(w,10,'body',2),24)
   close(damage(w,10,'upper',2),26.4)
   close(damage(w,10,'head',2),56.4)
@@ -66,15 +69,8 @@ test('六区伤害与靶面轮廓一致',()=>{
   close(damage(w,10,'abdomen',2),22.8)
   close(damage(w,10,'pelvis',2),24)
   close(damage(w,100,'body',2),24*(1-40*.25/390))
-  for(let i=-62;i<=60;i++)for(let j=-31;j<=31;j++){
-    const x=j/100+.0013,y=i/100+.0017
-    let inside=false
-    plate.forEach(([a,b],k)=>{
-      const [c,d]=plate[(k+1)%plate.length]
-      if((b>y)!==(d>y)&&x<(c-a)*(y-b)/(d-b)+a)inside=!inside
-    })
-    assert.equal(!!zoneAt(x,y),inside)
-  }
+  close(damage(w,10,'arm',3),19.8)
+  close(damage(w,10,'leg',0),19.8)
 })
 test('配件、姿态、灵敏度',()=>{
   const kit={grip:2,muzzle:1,stock:1},w=weapons[0]
@@ -87,8 +83,9 @@ test('配件、姿态、灵敏度',()=>{
 })
 test('命中后切靶，跟枪覆盖与命中率分离，重置清空在途子弹',()=>{
   const g=make({mode:2})
+  const before=g.focus
   g.pull();g.release();g.advance(.2)
-  assert.equal(g.stats.hits,1);assert.notEqual(g.lanes[0],0)
+  assert.equal(g.stats.hits,1);assert.notEqual(g.focus,before);assert.ok(focusPerson(g))
   g.p.mode=1;g.reset();g.advance(1)
   assert.equal(g.stats.shots,0);assert.ok(g.stats.tracked>0&&g.stats.tracked<.2)
   g.pull();g.reset();g.advance(1)

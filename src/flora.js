@@ -48,17 +48,6 @@ function pine(type) {
   })
   return new T.MeshLambertMaterial({map,alphaTest:.4,side:T.DoubleSide,emissive:0x101511})
 }
-function tuft(){
-  const map=canvasMap(200,140,c=>{
-    const cols=['#9f9445','#bc9e58','#6b7938','#878042','#5b6833']
-    for(let j=0;j<168;j++){
-      const x=40+rnd()*120
-      c.fillStyle=cols[Math.floor(rnd()*cols.length)]
-      c.beginPath();c.moveTo(x-2,140);c.lineTo(x+(rnd()-.5)*84,116-rnd()*110);c.lineTo(x+2,140);c.fill()
-    }
-  })
-  return new T.MeshLambertMaterial({map,alphaTest:.46,side:T.DoubleSide})
-}
 export function flora(root) {
   mountains(root,-715,179,0xcedaea,0x96afc7)
   mountains(root,-550,111,0x859cad,0x93a9b3)
@@ -67,21 +56,16 @@ export function flora(root) {
   function tree(x,z,size){
     const m=trees[Math.floor(rnd()*3)]
     const ob=quad(root,x,size*.48,z,size*.56,size,m)
-    ob.castShadow=z>-34
     ob.rotation.y=Math.atan2(-x,-z)+rnd()*.65-.325
+    if(z>-335)quad(root,x,size*.48,z,size*.52,size,m).rotation.y=ob.rotation.y+Math.PI/2
   }
   for(let j=0;j<320;j++)tree((rnd()-.5)*520,-340-rnd()*70,14+rnd()*36)
+  for(let j=0;j<100;j++)tree((rnd()-.5)*176,39+rnd()*36,9+rnd()*24)
   for(const side of [-1,1]) {
-    for(let j=0;j<270;j++){
-      const z=-(rnd()**1.6)*325
-      const x=side*(22+rnd()*42)
-      tree(x,z,6+rnd()*18)
+    for(let j=0;j<220;j++){
+      const z=28-rnd()**1.35*375
+      const x=side*(35+rnd()*45)
+      tree(x,z,10+rnd()*19)
     }
-  }
-  const grass=tuft()
-  for(let j=0;j<850;j++){
-    const z=-2-rnd()**2*100,s=.08+.43*rnd()
-    const x=(rnd()>.5?1:-1)*(rnd()>.19?7+rnd()*4:3.2+rnd()*4)
-    quad(root,x,s*.5,z,s*1.5,s,grass).rotation.y=2*rnd()-1
   }
 }

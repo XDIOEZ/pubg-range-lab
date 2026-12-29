@@ -1,42 +1,10 @@
 import * as T from 'three'
 import {group,box,quad,cylinder,canvasMap,decal,label,batch,randomSeq,mesh} from './mesh.js'
 import {flora} from './flora.js'
-const rng=randomSeq(607)
-const steel=0x353f40,black=0x232625,cream=0xeee5c4,amber=0xf4ae32,oxide=0xb34a29,blue=0x325967
-const dash=decal(canvasMap(512,64,(c,w,h)=>{
-  c.fillStyle='#212323';c.fillRect(0,0,w,h)
-  c.fillStyle='#f3ae33'
-  for(let i=-1;i<10;i++){
-    c.beginPath();c.moveTo(i*64,0);c.lineTo(i*64+32,0);c.lineTo(i*64-8,h);c.lineTo(i*64-40,h);c.fill()
-  }
-}),{transparent:false,depthWrite:true})
-const shadow=new T.MeshBasicMaterial({map:canvasMap(128,128,(c,w,h)=>{
-  const gr=c.createRadialGradient(64,64,2,64,64,63)
-  gr.addColorStop(0,'#130e09c0');gr.addColorStop(.72,'#130e0938');gr.addColorStop(1,'#130e0900')
-  c.fillStyle=gr;c.fillRect(0,0,w,h)
-}),transparent:true,depthWrite:false})
-export function shade(root,x,z,w,d) {
-  quad(root,x,.016,z,w,d,shadow).rotation.x=-Math.PI/2
-}
-function container(root,x,z,c,turn,tag){
-  const g=group(root,x,0,z)
-  g.rotation.y=turn
-  box(g,0,1.32,0,6,2.64,2.46,c)
-  for(let j=0;j<30;j++) box(g,-2.9+j*.2,1.35,1.24,.084,2.4,.057,c)
-  for(const i of [-1,1]){
-    box(g,2.95*i,1.32,0,.13,2.72,2.55,c)
-    for(const y of [.08,2.6])box(g,0,y,1.25,6,.12,.11,c)
-    for(let j=0;j<4;j++) box(g,i*3.025,1.32,-.94+j*.62,.045,2.36,.047,steel)
-    for(const y of [.31,1.97,2.38])box(g,i*3.025,y,0,.05,.065,2.42,steel)
-  }
-  quad(g,-.67,1.45,1.282,3.2,.92,label(tag,'#0000','#eee6ce',145))
-  quad(g,2.28,1.97,1.29,.82,.29,label('VR  6081','#0000'))
-  box(g,2.26,1.63,1.29,.3,.21,.03,amber)
-  shade(root,x,z,10,5)
-}
+const steel=0x353f40,black=0x232625,amber=0xf4ae32,oxide=0xb34a29
 function tower(root,x,z){
-  const t=group(root,x,0,z)
-  t.rotation.y=-.2
+  const t=group(root,x,7.6,z)
+  t.rotation.y=x>0?-.36:.36
   for(const a of [-1,1])for(const b of [-1,1]){
     box(t,a*1.52,3.7,b*1.52,.2,7.4,.2,steel)
     box(t,a*1.52,3.1,0,.12,6.5,.12,steel).rotation.x=b*.47
@@ -61,72 +29,126 @@ function tower(root,x,z){
   cylinder(t,1,11.23,0,.105,.18,oxide)
   quad(t,0,6.86,1.585,2.3,.73,label('CONTROL','#222a2c','#ffffff',88))
 }
-function signal(root,x,z,h){
+function signal(root,x,z){
+  const h=14.1
   const pole=group(root,x,0,z)
   cylinder(pole,0,h*.5,0,.047,h,steel)
   cylinder(pole,0,h,0,.075,.1,amber)
-  const flag=new T.PlaneGeometry(1.5,.75,12,2)
+  const flag=new T.PlaneGeometry(3,1.3,12,2)
   const a=flag.attributes.position
-  for(let i=0;i<a.count;i++){a.setZ(i,Math.sin(a.getX(i)*7+5)*.14);a.setY(i,a.getY(i)-.13*(a.getX(i)+.75))}
+  for(let i=0;i<a.count;i++){a.setZ(i,Math.sin(a.getX(i)*4+5)*.23);a.setY(i,a.getY(i)-.13*(a.getX(i)+1.5))}
   flag.computeVertexNormals()
-  mesh(pole,flag,new T.MeshLambertMaterial({color:0xe73713,side:T.DoubleSide}),.76,h-.42,0)
+  mesh(pole,flag,new T.MeshLambertMaterial({color:0xe73713,side:T.DoubleSide}),1.51,h-.74,0)
 }
-function tireStack(root,x,z,n){
-  for(let i=0;i<n;i++){
-    const t=group(root,x+rng()*.08,.14+.275*i,z)
-    t.rotation.z=rng()*.07-.035
-    cylinder(t,0,0,0,.47,.25,black)
-    for(const y of [-.073,.0,.073])cylinder(t,0,y,0,.483,.046,0x323330)
-    cylinder(t,0,.122,0,.299,.012,0x131610)
-  }
-  shade(root,x,z,2.4,2.2)
+
+// 原有两张地表贴图分别用作细砂底纹与砌石表面，浅色接缝保留距离感。
+function terrainMap(loader,wall){
+  const tex=loader.load(wall?'concrete.jpg':'rock_ground_02.jpg',map=>{
+    const canvas=document.createElement('canvas')
+    canvas.width=canvas.height=1024
+    const c=canvas.getContext('2d')
+    if(wall){
+      const rnd=randomSeq(590)
+      c.fillStyle='#625443';c.fillRect(0,0,1024,1024)
+      for(let j=0;j<8;j++)for(let i=0;i<4;i++){
+        const sx=rnd()*640,sy=rnd()*764
+        const tint='rgba(215,188,142,'+(.18+rnd()*.21)+')'
+        const left=i*256-(j%2)*128
+        for(const x of left<0?[left,left+1024]:[left]){
+          const y=j*128
+          c.drawImage(map.image,sx,sy,350,246,x+2,y+2,253,125)
+          c.fillStyle=tint;c.fillRect(x+2,y+2,253,125)
+          c.fillStyle='#f7deb165';c.fillRect(x+2,y+2,253,3)
+          c.fillStyle='#342e264a';c.fillRect(x+2,y+123,253,4)
+        }
+      }
+    }else{
+      c.drawImage(map.image,0,0,1024,1024)
+      c.fillStyle='#cfb38adc';c.fillRect(0,0,1024,1024)
+      c.strokeStyle='#60482e56';c.lineWidth=3;c.strokeRect(0,0,1024,1024)
+      c.strokeStyle='#fff4d454';c.strokeRect(3,3,1024,1024)
+    }
+    map.image=canvas
+  })
+  tex.colorSpace=T.SRGBColorSpace
+  tex.wrapS=tex.wrapT=T.RepeatWrapping
+  tex.anisotropy=8
+  return tex
 }
-function lights(root,x,z,h){
-  box(root,x,h*.5,z,.16,h,.16,steel)
-  box(root,x,h-.8,z,2.26,.12,.11,steel)
-  for(let i=-1;i<=1;i++){
-    const g=group(root,x+i*.68,h-.42,z)
-    g.rotation.x=.49
-    box(g,0,0,0,.62,.57,.22,black)
-    box(g,0,0,.12,.52,.47,.04,cream)
-    box(g,0,0,.15,.57,.04,.03,steel)
-  }
-}
-function fenced(root,side,concrete){
-  for(let j=0;j<32;j++){
-    const z=-5-j*10
-    box(root,side*13.2,1,z,1,2,10,concrete)
-    box(root,side*13.2,2.05,z,1.08,.1,10,steel)
-    box(root,side*13.2,3.1,z+4.9,.09,2.12,.09,steel)
-    for(let y=2.3;y<=4.1;y+=.4)box(root,side*13.2,y,z,.012,.015,10,steel)
-    if(j<6) {
-      const berm=mesh(root,hill,0x837855,side*18,.1,z,5.2,4.5+rng()*2,11)
-      berm.rotation.y=rng()*.36
+
+function floor(root,ground){
+  // 每排按端坡与侧坡的等高线分割，三角形顶点共边，角落也恰好取两坡最高值。
+  const pos=[],uv=[],index=[]
+  const profile=[[20,3.4],[-1.2,3.4],[-8.2,0],[-308,0],[-315,3.4],[-320,3.4]]
+  for(const [z,y] of profile){
+    const edge=14+7*y/4.4
+    for(const x of [-24,-21,-edge,edge,21,24]){
+      const i=pos.length/3
+      pos.push(x,Math.abs(x)>=21?4.4:y,z)
+      uv.push(x/5+.5,z/5)
+      if(i>=6&&i%6)index.push(i-7,i-6,i,i-7,i,i-1)
     }
   }
-}
-const hill=new T.DodecahedronGeometry(1,1)
-const crateMark=label('F R A G I L E','#141a19','#e9dda9',85)
-function crate(g,x,y,z,s){
-  const p=group(g,x,y,z)
-  const wood=0x90704a
-  box(p,0,.5*s,0,1.4*s,s,s,wood)
-  for(const i of [-1,1]){
-    box(p,.6*s*i,.5*s,.51*s,.1*s,s,.07*s,0xb69260)
-    box(p,.41*s*i,.5*s,0,.043*s,s*1.05,s*1.06,0x453f30)
-    box(p,0,(.5+i*.41)*s,.51*s,1.38*s,.08*s,.07*s,0xb69260)
+  const g=new T.BufferGeometry().setIndex(index)
+  g.setAttribute('position',new T.Float32BufferAttribute(pos,3))
+  g.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+  const slab=g.toNonIndexed()
+  slab.computeVertexNormals()
+  const soil=mesh(root,slab,new T.MeshLambertMaterial({map:ground}),0,0,0)
+  soil.castShadow=false
+  const stripe=color=>new T.MeshLambertMaterial({color,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1})
+  const white=stripe(0xffedd3),gold=stripe(amber)
+  function line(x,y,z,w,d,m){
+    quad(root,x,y,z,w,d,m).rotation.x=-Math.PI/2
   }
-  quad(p,0,.68*s,.51*s,.5*s,.14*s,crateMark)
+  for(const side of [-1,1]){
+    line(side*21.14,4.402,-150,.17,340,gold)
+    line(side*13.81,.002,-158.1,.10,299.8,white)
+    for(let d=10;d<=305;d+=5){
+      const len=d%25===0?1.24:.49
+      line(side*(13.76-len/2),.002,-d,len,.11,d%25===0?gold:white)
+    }
+    line(0,3.402,side<0?-1.05:-315.15,38.7,.16,gold)
+  }
+}
+
+function distancePlate(d){
+  const map=canvasMap(512,192,(c,w,h)=>{
+    c.fillStyle='#29302e';c.fillRect(0,0,w,h)
+    c.fillStyle='#f2b43c';c.fillRect(0,h-14,w,14)
+    c.fillStyle='#fff3d9';c.font='bold 151px Arial';c.textAlign='center';c.textBaseline='middle'
+    c.fillText(d+' M',w/2,h*.49,w-38)
+  })
+  return new T.MeshBasicMaterial({map})
+}
+function enclose(root,stone){
+  const wall=new T.MeshLambertMaterial({map:stone})
+  const cap=0xb9a583,base=0x766651
+  for(const side of [-1,1]){
+    for(let d=-15;d<=315;d+=10)box(root,side*24.48,7.43,-d,.9,6.4,10,wall)
+    box(root,side*24.5,10.74,-150,1,.22,340,cap)
+    box(root,side*24.5,4.58,-150,1,.36,340,base)
+    for(const z of [20.46,-320.46]){
+      for(let i=0;i<3;i++)box(root,side*(4+8*i),6.91,z,8,7.1,.92,wall)
+      box(root,side*12,10.56,z,24,.21,.92,cap)
+    }
+  }
+  for(const d of [10,25,50,75,100,125,150,175,200,225,250,275,300]){
+    const plate=distancePlate(d)
+    for(const side of [-1,1]){
+      quad(root,side*24,7.62,-d,7.6,2.58,plate).rotation.y=-side*Math.PI/2
+      if(d%50===0)signal(root,side<0?-27.12:24.62,-d)
+    }
+  }
+  tower(root,28,-69)
+  tower(root,-29,-112)
+  tower(root,27,-213)
+  tower(root,-13,-334)
+  // 近场阴影贴图只留给人形与掩体，避免围墙的长阴影在覆盖边缘突然截断。
+  root.traverse(o=>{o.castShadow=false})
 }
 export function landscape(scene) {
   const world=group(scene),loader=new T.TextureLoader()
-  const ground=loader.load('rock_ground_02.jpg')
-  ground.colorSpace=T.SRGBColorSpace;ground.wrapS=ground.wrapT=T.RepeatWrapping
-  ground.repeat.set(16,66);ground.anisotropy=8
-  const cement=loader.load('concrete.jpg')
-  cement.colorSpace=T.SRGBColorSpace;cement.anisotropy=4
-  const concrete=new T.MeshLambertMaterial({map:cement,color:0xcdced0})
-  const soil=new T.MeshLambertMaterial({map:ground,color:0xd8cabc})
   const sky=loader.load('sky.jpg',tex=>{
     // 天幕只需半尺寸贴图，减少显存和首帧上传。
     const c=document.createElement('canvas')
@@ -135,7 +157,9 @@ export function landscape(scene) {
     tex.image=c
   })
   sky.colorSpace=T.SRGBColorSpace
-  const dome=new T.Mesh(new T.SphereGeometry(1120,64,32),new T.MeshBasicMaterial({map:sky,side:T.BackSide,fog:false,color:0xf3f6ff}))
+  const dome=new T.Mesh(new T.SphereGeometry(1080,64,32),new T.MeshBasicMaterial({map:sky,side:T.BackSide,fog:false,color:0xf3f6ff}))
+  // 以场地中点布置天幕，走到最深处回望仍在相机远裁面内。
+  dome.position.z=-150
   dome.rotation.y=1.8
   scene.add(dome)
   scene.background=new T.Color(0xb9daeb)
@@ -148,58 +172,8 @@ export function landscape(scene) {
   Object.assign(sun.shadow.camera,{left:-26,right:26,top:21,bottom:-21,near:1,far:120})
   sun.shadow.mapSize.set(2048,2048);sun.shadow.normalBias=.022;sun.shadow.bias=-.00014
   scene.add(sun,sun.target)
-  quad(world,0,0,-175,100,412,soil).rotation.x=-Math.PI/2
+  floor(world,terrainMap(loader,false))
+  enclose(group(world),terrainMap(loader,true))
   flora(world)
-  for(const side of [-1,1]) {
-    fenced(world,side,concrete)
-    for(let i=0;i<21;i++){
-      const g=group(world,side*9.43,0,-3-i*15)
-      box(g,0,.31,0,.74,.61,15,concrete)
-      box(g,0,.75,0,.42,.32,15,concrete)
-      box(g,0,.92,0,.43,.052,15,amber)
-    }
-    for(let j=0;j<20;j++)box(world,side*3,.012,-1.25-j*1.45,.063,.012,1,cream)
-    for(let i=0;i<27;i++){
-      const z=-8-i*12
-      box(world,side*8,.065,z,2.3,.13,.16,black)
-      if(i<4)box(world,side*8,.134,z,.95,.02,.17,amber)
-    }
-    lights(world,side*8.75,-18,8.4)
-    lights(world,side*9.5,-60,11)
-    signal(world,side*6.8,-12.8,4.4)
-    signal(world,side*9.1,-33,6.6)
-    tireStack(world,side*4.7,-5.9,4)
-    tireStack(world,side*5.65,-6.2,3)
-    const bar=group(world,side*3.7,0,-3.2)
-    bar.rotation.y=-side*.45
-    box(bar,0,.43,0,2.5,.86,.5,concrete)
-    box(bar,0,.2,0,2.62,.4,.78,concrete)
-    quad(bar,0,.67,.258,2.49,.24,dash)
-    shade(world,side*3.7,-3.2,4,2)
-    for(let j=0;j<18;j++){
-      const base=group(world,side*10.1,.48,-46-j*15)
-      for(let k=0;k<3;k++)box(base,0,k,0,1.55,.97,6.5,0x74634a)
-    }
-  }
-  container(world,-9.4,-15.7,oxide,.38,'VALLEY')
-  container(world,-10.2,-20.6,blue,.32,'VR  12')
-  container(world,10.82,-20.5,blue,-.64,'DEPOT')
-  container(world,9.51,-40.8,oxide,-.73,'VR  26')
-  tower(world,8.76,-28)
-  tower(world,-11.18,-53)
-  crate(world,-7.04,0,-8.6,1.06)
-  crate(world,-8.62,0,-8.8,1.06)
-  crate(world,-8.04,1.07,-8.7,.93)
-  for(let i=0;i<4;i++)tireStack(world,7.45,-8.8-i,5)
-  for(let i=0;i<5;i++){
-    const p=group(world,0,0,-10-i*20)
-    for(const side of [-1,1]){
-      box(p,side*8.86,1.22,0,.12,2.52,.1,steel)
-      quad(p,side*8.86,2.31,.06,2.2,.71,label((10+i*20)+' M','#202828','#ffcf51',119))
-    }
-  }
-  box(world,0,.02,-1.6,14,.09,.33,steel)
-  box(world,0,.072,-1.55,14,.02,.087,amber)
-  box(world,0,1.8,-321,30,3.6,2,concrete)
   batch(world)
 }

@@ -6,8 +6,9 @@
 <meta name="description" content="支持第一和第三人称、听声辨位、移动目标和掩体对战的原创训练场。可更换配装、校准枪感并复盘成绩。">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='24' r='19' fill='%23151a20' stroke='%23ffbd34' stroke-width='6'/%3E%3Ccircle cx='24' cy='24' r='6' fill='%23ffbd34'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 <link rel="stylesheet" href="listen.css">
+<link rel="stylesheet" href="optic.css">
 </head>
 <body>
 <div id="app">
@@ -28,6 +29,7 @@
     <div>命中率<strong id="accuracy">—</strong></div>
     <div>命中 / 射击<strong id="shots">0 / 0</strong></div>
     <div>爆头<strong id="heads">0</strong></div>
+    <div>击倒<strong id="downs">0</strong></div>
     <div>伤害<strong id="total">0</strong></div>
     <i data-icon="chart"></i>
   </button>
@@ -42,6 +44,8 @@
   <button id="camera" title="切换视角 (F)"><i data-icon="camera"></i><span>第一人称</span><kbd>F</kbd></button>
   <button id="shoulder" title="左右换肩 (Q / E)" hidden></button>
 </div>
+<button id="formation" data-open="target"></button>
+<div id="altitude"></div>
 <button id="track" data-open="target" hidden></button>
 <div id="clock" hidden></div>
 <div id="battle" hidden>
@@ -50,6 +54,8 @@
 <div id="danger" hidden></div>
 <div id="scope"><div id="reticle"></div></div>
 <div id="sight"><b></b><b></b><b></b><b></b></div>
+<div id="zeroHud"></div>
+<div id="streak"></div>
 <div id="hit"></div>
 <div id="feedback"></div>
 <div id="notice" role="status"></div>
@@ -69,8 +75,8 @@
 </div>
 <div id="keys"></div>
 <div id="touch">
- <div><button id="tc">蹲</button><button id="tr">换弹</button><button id="tb">模式</button><div class="steps"><button id="goLeft">左移</button><button id="goRight">右移</button></div></div>
- <div><button id="ta">开镜</button><button id="tf">开火</button></div>
+ <div id="stick" aria-label="移动方向"><i></i></div>
+ <div class="commands"><div><button id="tc">蹲</button><button id="tz">趴</button><button id="tb">模式</button></div><div><button id="tr">换弹</button><button id="ta">开镜</button><button id="tf">开火</button></div></div>
 </div>
 <dialog id="panel">
  <div class="dialogTitle"><h2 id="heading"></h2><button id="close" aria-label="关闭"><i data-icon="close"></i></button></div>
@@ -79,5 +85,5 @@
 </dialog>
 <div id="load"><div><b>山谷靶场</b><p>正在布置靶位…</p></div></div>
 </div>
-<script defer src="range.js?v=2"></script>
+<script defer src="range.js?v=3"></script>
 </body></html>

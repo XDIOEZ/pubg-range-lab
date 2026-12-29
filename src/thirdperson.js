@@ -2,6 +2,8 @@ import * as T from 'three'
 import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import {box,cylinder,group,mesh,randomSeq} from './mesh.js'
+import {samplePose} from './pose.js'
+import {groundHeight} from './grounds.js'
 const {clamp}=T.MathUtils
 
 const V=T.Vector3,up=new V(0,1,0)
@@ -62,7 +64,7 @@ function part(parent,key,build){
   return instance
 }
 function helmet(g,red){
-  const shell=red?0xad3026:0x868565,badge=red?cream:gold
+  const shell=red==='target'?0xf3d99b:red?0xad3026:0x868565,badge=red?cream:gold
   oval(g,0,-.046,0,.104,.129,.112,ink)
   soft(g,0,-.035,-.111,.213,.071,.078,ink)
   soft(g,0,-.033,-.126,.193,.052,.062,0x3d676d)
@@ -86,12 +88,13 @@ function helmet(g,red){
   }
 }
 function vest(g,red){
-  const jacket=red?0xb82b24:0x56665b, pack=red?0x6c3731:canvas, trim=red?cream:gold
+  const dummy=red==='target',jacket=dummy?0xc39d65:red?0xb82b24:0x56665b
+  const pack=dummy?0x89312f:red?0x6c3731:canvas,trim=red?cream:gold
   shape(g,[[-.746,.145,.106,.09],[-.65,.184,.137,.08],[-.59,.169,.137,.055],[-.43,.196,.149,.03],
     [-.286,.227,.141],[-.21,.219,.13],[-.17,.166,.103],[-.15,.086,.078]],jacket,.027)
   oval(g,0,-.137,0,.128,.066,.126,strap)
   oval(g,0,-.116,0,.115,.056,.119,jacket)
-  soft(g,0,-.39,-.082,.356,.374,.177,strap)
+  soft(g,0,-.39,-.082,.356,.374,.177,dummy?0xb7372b:strap)
   soft(g,0,-.39,.12,.364,.405,.125,strap)
   soft(g,0,-.626,.075,.389,.087,.29,ink)
   soft(g,0,-.62,.221,.119,.064,.029,edge)
@@ -125,7 +128,7 @@ function vest(g,red){
 }
 function limb(g,name,red){
   const arm=name==='arm',leg=name==='leg',boot=name==='shin'
-  const fabric=red?0xb83128:0x54675e
+  const fabric=red==='target'?0xddbd83:red?0xb83128:0x54675e
   const color=arm?fabric:boot||leg?0x454840:0x424c44
   const r=leg?.106:boot?.084:arm?.082:.065
   shape(g,[[0,.86],[.08,1.03],[.24,1],[.45,.93],[.52,.9],[.56,.98],[.62,.88],
@@ -199,10 +202,10 @@ function weaponLength(w){
   if(w.type==='HG'||w.type==='TOOL')return .542
   return .791
 }
-function hand(g){
+function hand(g,side){
   soft(g,0,0,0,.083,.086,.103,glove)
-  for(let i=0;i<4;i++)soft(g,.018,.027-i*.018,-.041,.063,.017,.041,ink)
-  soft(g,-.039,.019,-.011,.029,.041,.072,glove).rotation.x=-.3
+  for(let i=0;i<4;i++)soft(g,side*.018,.027-i*.018,-.041,.063,.017,.041,ink)
+  soft(g,side*-.039,.019,-.011,.029,.041,.072,glove).rotation.x=-.3
 }
 
 // 肘和膝由两端点及弯曲方向求解，枪托与支撑手跟随同一枪身。
@@ -222,11 +225,21 @@ function poseLimbs(pair,a,b,pole,length){
   span(pair[0],a,joint);span(pair[1],joint,b)
   pair[2].position.copy(joint)
 }
-const shoulder=new V(),hip=new V(),handPos=new V()
+const shoulder=new V(),hip=new V(),handPos=new V(),contact=new V(),normal=new V(),incline=new T.Quaternion()
+function slopeAt(x,z,r){
+  normal.set(groundHeight(x-r,z)-groundHeight(x+r,z),2*r,groundHeight(x,z-r)-groundHeight(x,z+r))
+  return incline.setFromUnitVectors(up,normal.normalize())
+}
+// 坡顶与坡底两侧的地面高度可不同，分别把接触点放回对应坡面。
+function followGround(point,terrain){
+  contact.set(point.x,0,point.z).applyMatrix4(terrain.matrix)
+  const rise=groundHeight(contact.x,contact.z)-terrain.base
+  point.y+=(rise-(contact.y-terrain.floor))/terrain.matrix.elements[5]
+}
 export class Trainee{
   constructor(parent,red=false){
     const root=this.root=group(parent), chest=this.chest=group(root)
-    const team=red?'red':'green'
+    const team=red==='target'?'target':red?'red':'green'
     this.trunk=part(chest,'vest-'+team,g=>vest(g,red))
     this.head=part(chest,'helmet-'+team,g=>helmet(g,red))
     this.weapon=group(chest)
@@ -243,8 +256,8 @@ export class Trainee{
         soft(g,0,-.087,-.053,.146,.039,.282,ink)
         soft(g,0,.012,0,.132,.14,.151,glove)
       })
-      const palm=part(root,'glove',hand)
-      palm.scale.x=dir
+      // 在几何中区分左右手，实例矩阵始终保持正行列式。
+      const palm=part(root,'glove'+dir,g=>hand(g,dir))
       return {dir,palm,foot,arm:[link('arm'),link('sleeve'),guard],leg:[link('leg'),link('shin'),knee],
         elbow:new V(.84*dir,-1,.22),knee:new V(.24*dir,-.06,-1)}
     })
@@ -269,12 +282,75 @@ export class Trainee{
     this.mag.scale.y=kit.mag===1||kit.mag===2?1.18:1
     this.flash.position.z=-weaponLength(w)-.055
   }
-  pose({t,pitch=0,crouch=0,strafe=0,kick=0,loading=0}){
-    const stride=Math.sin(t*10)*strafe,change=Math.sin(Math.PI*loading)
-    const upDown=Math.sin(t*20)*.014*Math.abs(strafe)+.003*Math.sin(3*t)
+  targetPose(stance,t,speed=0,phase=0,player){
+    const pose=samplePose(stance,t,speed,phase)
+    const {origin,trunk,head,weapon,gun,limbs}=pose
+    const flat=stance==='prone',kick=player?.kick||0
+    const change=player?Math.sin(Math.PI*player.loading):0
+    const pitch=player?clamp(player.pitch,-.14,.55):0
+    const blend=player?.blend??1
+    this.chest.position.lerp(origin,blend)
+    this.trunk.quaternion.slerp(trunk,blend)
+    this.head.position.lerp(axis.subVectors(head,origin),blend)
+    this.head.rotation.set((flat?.04:-.08)+pitch*.78-.13*change,0,-.04)
+    const w=this.weapon
+    w.position.lerp(axis.subVectors(weapon,origin),blend)
+    w.quaternion.copy(gun)
+    if(player){
+      w.position.z+=kick*.038
+      w.rotation.set(pitch+.085*kick+.22*change,0,-.36*change,'YXZ')
+    }
+    this.mag.position.set(0,-.057-.062*change,-.287)
+    this.mag.rotation.x=.135
+    this.flash.visible=kick>.54&&!this.bow
+    for(let i=0;i<2;i++){
+      const {arm,leg,palm,foot,dir}=this.sides[i]
+      const b=limbs[i]
+      if(player&&(dir>0||!speed)){
+        b.palm.set(dir*.021,-.076,this.pistol?-.361:dir>0?-.165:-.306)
+        b.palm.applyQuaternion(w.quaternion).add(w.position).add(origin)
+      }
+      if(player?.terrain){
+        followGround(b.elbow,player.terrain)
+        followGround(b.knee,player.terrain)
+        followGround(b.foot,player.terrain)
+        if(dir<0&&speed)followGround(b.palm,player.terrain)
+      }
+      if(blend<1){
+        // 玩家从蹲到卧时，各个关节沿自身轨迹落地。
+        const remaining=1-blend
+        b.shoulder.lerp(arm[0].position,remaining)
+        b.elbow.lerp(arm[2].position,remaining)
+        b.palm.lerp(palm.position,remaining)
+        b.hip.lerp(leg[0].position,remaining)
+        b.knee.lerp(leg[2].position,remaining)
+        b.foot.lerp(foot.position,remaining)
+        b.boot.slerp(foot.quaternion,remaining)
+      }
+      palm.position.copy(b.palm);palm.quaternion.copy(w.quaternion)
+      span(arm[0],b.shoulder,b.elbow);span(arm[1],b.elbow,b.palm)
+      arm[2].position.copy(b.elbow)
+      span(leg[0],b.hip,b.knee);span(leg[1],b.knee,b.foot)
+      leg[2].position.copy(b.knee)
+      foot.position.copy(b.foot);foot.quaternion.copy(b.boot)
+    }
+    return pose
+  }
+  pose({t,pitch=0,crouch=0,prone=0,strafe=0,forward=0,kick=0,loading=0,
+    speed=Math.hypot(strafe,forward)*3,phase=t*10,terrain}){
+    const direction=Math.max(1,Math.hypot(strafe,forward))
+    const pace=Math.min(1,speed/(3-1.5*crouch))
+    const flat=prone>.001?{pitch,kick,loading,terrain,blend:prone}:null
+    const crawlPhase=forward<0?-phase:phase
+    if(prone>=.999){
+      flat.blend=1
+      return this.targetPose('prone',0,speed,crawlPhase,flat)
+    }
+    const stride=Math.sin(phase)*pace,change=Math.sin(Math.PI*loading)
+    const upDown=(Math.cos(phase*2)*.023-.056*Math.abs(forward))*pace+.003*Math.sin(3*t)
     const body=this.chest
     body.position.set(.029*stride,1.63-.54*crouch+upDown,.025*kick)
-    this.trunk.rotation.set(-.07*crouch,-.31-.2*change,.05*strafe,'YXZ')
+    this.trunk.rotation.set(-.07*crouch-.081*forward*pace,-.31-.2*change+.06*stride,.05*strafe*pace,'YXZ')
     this.head.position.set(.038,-.018-.043*change,-.074+.027*kick)
     this.head.rotation.set(pitch*.78-.17*change,-.044,-.115)
     const w=this.weapon
@@ -294,38 +370,59 @@ export class Trainee{
       palm.position.copy(handPos);palm.quaternion.copy(w.quaternion)
       poseLimbs(side.arm,shoulder,handPos,side.elbow,.295)
       hip.set(.108*dir,-.704,.078).applyQuaternion(this.trunk.quaternion).add(body.position)
-      foot.position.set(dir*(.172+.062*crouch)+.126*step,.104+.07*Math.max(0,Math.cos(t*10)*dir*strafe),.11+.139*dir)
-      foot.rotation.y=-dir*.29
+      const lift=Math.max(0,Math.cos(phase)*dir)*pace
+      foot.position.set(dir*(.172+.062*crouch)+.13*step*strafe/direction,
+        .106+(.18-.094*crouch)*lift,.11+.11*dir-(.36-.15*crouch)*step*forward/direction)
+      foot.rotation.set(-.37*lift,-dir*.29,0,'YXZ')
+      if(terrain){
+        followGround(foot.position,terrain)
+        const localSlope=slopeAt(contact.x,contact.z,.11)
+        normal.copy(up).applyQuaternion(localSlope).transformDirection(terrain.inverse)
+        foot.quaternion.premultiply(incline.setFromUnitVectors(up,normal))
+      }
       poseLimbs(side.leg,hip,foot.position,side.knee,.437)
     }
+    if(flat)this.targetPose('prone',0,speed,crawlPhase,flat)
   }
 }
 
-const ray=new V(),target=new V(),offset=new V()
-export function shoulderCamera(camera,d,aim,side,point){
+const ray=new V(),target=new V(),offset=new V(),identity=new T.Quaternion()
+export function shoulderCamera(camera,d,aim,side,point,prone=0,floor=0){
   if(aim>=1)return
   // 先保存第一人称准星与射击平面的交点，再偏移镜头并看向该点，消除近靶视差。
   if(point)target.copy(point)
   else{
     camera.getWorldDirection(ray)
-    target.copy(camera.position).addScaledVector(ray,(d+camera.position.z)/-ray.z)
+    const nearPlane=(d+camera.position.z)/-ray.z
+    target.copy(camera.position).addScaledVector(ray,nearPlane>0&&nearPlane<1000?nearPlane:d)
   }
   const mix=1-aim*aim*(3-2*aim)
-  offset.set(.684*side,.352,1.77).applyQuaternion(camera.quaternion)
+  offset.set((.684+.107*prone)*side,.352+.156*prone,1.77+.74*prone).applyQuaternion(camera.quaternion)
   camera.position.addScaledVector(offset,mix)
-  camera.position.y=Math.max(.44,camera.position.y)
+  camera.position.y=Math.max(floor+.19,camera.position.y)
   camera.lookAt(target)
 }
 export class ThirdPerson{
   constructor(scene){
     this.scene=scene
+    this.terrain={inverse:new T.Matrix4()}
+    this.sway=0;this.phase=0;this.gait=0
   }
   equip(w,kit){
     this.w=w;this.kit=kit
     this.avatar?.equip(w,kit)
   }
   update(camera,s,enabled,shoulder=1,point){
-    if(enabled)shoulderCamera(camera,s.d,s.aim,shoulder,point)
+    const prone=clamp((1.09-s.y)/.74,0,1),floor=s.floor??0
+    const crouch=clamp((1.63-s.y)/.54,0,1),speed=s.speed||0
+    // 由位移推进步态，第一人称枪械起伏与第三人称脚步同相。
+    const gait=s.gait??0
+    if(gait<this.gait)this.phase=0
+    const stride=2.27-.84*crouch-.5*prone+Math.max(0,speed-4.25)*.29
+    this.phase+=Math.max(0,gait-this.gait)*Math.PI*2/stride
+    this.gait=gait
+    this.sway=Math.sin(s.t*3)*.0016+Math.sin(this.phase*2)*Math.min(.013,speed*.0026)
+    if(enabled)shoulderCamera(camera,s.d,s.aim,shoulder,point,prone,floor)
     const first=!enabled||s.aim>=.18
     if(first){
       if(this.avatar)this.avatar.root.visible=false
@@ -337,10 +434,23 @@ export class ThirdPerson{
     }
     const body=this.avatar.root
     body.visible=true
-    body.position.set(s.x,0,s.z??0)
-    body.rotation.y=-s.yaw
+    body.position.set(s.x,floor,s.z??0)
+    body.rotation.set(0,-s.yaw,0)
     body.scale.x=shoulder<0?-1:1
-    this.avatar.pose({t:s.t,pitch:s.pitch,crouch:clamp((1.63-s.y)/.54,0,1),strafe:s.strafe*body.scale.x,kick:s.kick,loading:s.loading})
+    if(prone>0){
+      // 趴姿以肩胯之间的坡度为准，避免在平台折角处头部插入地面。
+      const x=body.position.x+.39*Math.sin(s.yaw),z=body.position.z-.39*Math.cos(s.yaw)
+      body.quaternion.premultiply(slopeAt(x,z,.39).slerp(identity,1-prone))
+    }
+    body.updateMatrix()
+    const terrain=this.terrain
+    terrain.matrix=body.matrix
+    terrain.inverse.copy(body.matrix).invert()
+    terrain.floor=floor
+    terrain.base=groundHeight(body.position.x,body.position.z)
+    const pitch=s.pitch+Math.asin(body.matrix.elements[9])
+    this.avatar.pose({t:s.t,pitch,crouch,prone,strafe:s.strafe*body.scale.x,forward:s.forward,
+      kick:s.kick,loading:s.loading,speed,phase:this.phase,terrain})
     return false
   }
 }
