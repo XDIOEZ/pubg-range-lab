@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>山谷靶场 · PUBG 端游练枪</title>
+<meta name="description" content="可切换武器、配件、瞄具与距离的第一人称靶场，提供弹着点复盘和游戏数据来源。">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='24' r='19' fill='%23151a20' stroke='%23ffbd34' stroke-width='6'/%3E%3Ccircle cx='24' cy='24' r='6' fill='%23ffbd34'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+<canvas id="scene" aria-label="三维训练场"></canvas>
+<div class="shade"></div>
+<header>
+  <div class="logo"><svg viewBox="0 0 46 46" fill="none" stroke="currentColor" stroke-width="4"><path d="M20 5A18 18 0 0 0 5 20M26 5A18 18 0 0 1 41 20M5 26A18 18 0 0 0 20 41M41 26A18 18 0 0 1 26 41M23 0V12M46 23H34M23 46V34M12 23H0"/><circle cx="23" cy="23" r="5" fill="currentColor" stroke="none"/></svg><h1>山谷靶场</h1><span>PUBG <i></i> PC</span></div>
+  <nav id="modes" aria-label="训练模式"></nav>
+  <section class="actions">
+    <button data-open="data" title="数据来源" aria-label="数据来源"><i data-icon="db"></i><span>数据来源</span></button>
+    <button id="sound" title="关闭音效"></button>
+    <button data-open="input" title="灵敏度与设置" aria-label="灵敏度与设置"><i data-icon="settings"></i></button>
+    <button id="full" title="全屏" aria-label="全屏"><i data-icon="full"></i></button>
+  </section>
+</header>
+<div class="stats">
+  <button data-open="review" id="report" aria-label="查看本轮弹着点复盘">
+    <div>命中率<strong id="accuracy">—</strong></div>
+    <div>命中 / 射击<strong id="shots">0 / 0</strong></div>
+    <div>爆头<strong id="heads">0</strong></div>
+    <div>伤害<strong id="total">0</strong></div>
+    <i data-icon="chart"></i>
+  </button>
+  <button id="reset" aria-label="清空成绩" title="清空成绩 (T)"><i data-icon="reset"></i></button>
+</div>
+<div id="distance">
+  <button id="less" title="减少距离" aria-label="减少距离"><i data-icon="minus"></i></button>
+  <button data-open="target" title="靶位设置"><i data-icon="range"></i><strong id="meters"></strong><b>米</b><i data-icon="down"></i></button>
+  <button id="more" title="增加距离" aria-label="增加距离"><i data-icon="plus"></i></button>
+</div>
+<div id="scope"><div id="reticle"></div></div>
+<div id="sight"><b></b><b></b><b></b><b></b></div>
+<div id="hit"></div>
+<div id="feedback"></div>
+<div id="notice" role="status"></div>
+<div id="reload"><span></span><div><i></i></div></div>
+<div class="hudBottom">
+  <button id="weapon" data-open="gun" aria-label="枪械与配件">
+    <div><strong id="currentGun">M416</strong><span id="caliber"></span><i data-icon="gear"></i></div>
+    <div><span id="kit"></span><kbd>Tab</kbd></div>
+  </button>
+  <div id="ammo">
+    <div id="rounds"><span id="fireMode"></span><strong id="count"></strong><em>/</em><b>∞</b></div>
+    <div id="bullets"></div>
+  </div>
+</div>
+<div id="startWrap">
+  <button id="start" class="accent"><i data-icon="play"></i><span>开始训练</span></button>
+</div>
+<div id="keys"></div>
+<div id="touch">
+ <div><button id="tc">蹲</button><button id="tr">换弹</button></div>
+ <div><button id="ta">开镜</button><button id="tf">开火</button></div>
+</div>
+<dialog id="panel">
+ <div class="dialogTitle"><h2 id="heading"></h2><button id="close" aria-label="关闭"><i data-icon="close"></i></button></div>
+ <div id="content"></div>
+ <div class="dialogFoot"><span id="foot"></span><button class="accent" id="done">完成</button></div>
+</dialog>
+<div id="load"><div><b>山谷靶场</b><p>正在布置靶位…</p></div></div>
+</div>
+<script defer src="range.js"></script>
+</body></html>

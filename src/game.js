@@ -1,0 +1,312 @@
+import * as T from 'three'
+import {Session,defaults} from './session.js'
+import {scopes,distances,gain,degree,lerp,clamp,fovs,zoneName} from './ballistics.js'
+import {icons,icon,$,showPanel,updateCm} from './ui.js'
+import {landscape} from './valley.js'
+import {Targets} from './targets.js'
+import {Viewmodel} from './viewmodel.js'
+import {audioOn,sound} from './audio.js'
+
+const app=$('#app'),canvas=$('#scene'),panel=$('#panel')
+const storageKey='valley.range.v1'
+const p=structuredClone(defaults)
+try { Object.assign(p,JSON.parse(localStorage.getItem(storageKey))) } catch {}
+function save(){try{localStorage.setItem(storageKey,JSON.stringify(p))}catch{}}
+// 枪模独立渲染，主相机保留远靶各图层的深度精度。
+const scene=new T.Scene(),camera=new T.PerspectiveCamera(60,1,1,1290)
+let renderer
+try{
+  renderer=new T.WebGLRenderer({canvas,antialias:true,powerPreference:'high-performance'})
+}catch(error){
+  $('#load p').textContent='请在开启硬件加速的 Chrome 或 Edge 浏览器中打开。靶场需要 WebGL 2。'
+  throw error
+}
+renderer.autoClear=false
+renderer.shadowMap.enabled=true
+renderer.shadowMap.type=T.PCFSoftShadowMap
+renderer.shadowMap.autoUpdate=false
+renderer.shadowMap.needsUpdate=true
+landscape(scene)
+const targets=new Targets(scene),model=new Viewmodel(),s=new Session(p,event)
+const touch=matchMedia('(pointer:coarse)').matches
+let active=false,free=false,opened='',feedbackEnd=0,last=performance.now(),dirty=true
+let lastAspect=1,noticeUntil=0,left=false,right=false
+const pauseButton=document.createElement('button')
+pauseButton.id='pause';pauseButton.textContent='暂停';pauseButton.hidden=true;pauseButton.style.display='none'
+$('.actions').append(pauseButton)
+if(touch){app.classList.add('touch');pauseButton.hidden=false;pauseButton.style.display='inline-flex'}
+pauseButton.onclick=pause
+icons()
+function event(kind,r) {
+  sound(kind,s.w,r)
+  if(kind==='impact'){
+    targets.mark(r,s.t)
+    if(r.zone){
+      const color=r.zone==='head'?'#ff593f':'#fff'
+      $('#hit').style.color=color
+      $('#feedback').style.color=color
+      $('#feedback').textContent=(r.zone==='head'?'爆头':zoneName[r.zone])+' '+Number(r.amount.toFixed(1))
+      feedbackEnd=s.t+.37
+    }
+  }
+  hud()
+}
+function hud() {
+  const a=s.stats
+  $('#accuracy').textContent=a.shots?Math.round(100*a.hits/a.shots)+'%':'—'
+  $('#shots').textContent=a.hits+' / '+a.shots
+  $('#total').textContent=Number(a.total.toFixed(1))
+  $('#heads').textContent=a.heads
+  $('#count').textContent=String(s.mag).padStart(2,'0')
+  $('#count').style.color=s.mag<Math.min(6,s.capacity)?'#ff974d':''
+  $('#fireMode').textContent=(s.crouch?'蹲姿 · ':'')+(s.automatic?'全自动':'单发')
+  const list=$('#bullets')
+  if(list.childElementCount!==s.capacity)list.innerHTML='<i></i>'.repeat(s.capacity)
+  for(let i=0;i<s.capacity;i++)list.children[i].classList.toggle('used',i>=s.mag)
+}
+function overview(){
+  $('#currentGun').textContent=s.w.name
+  $('#caliber').textContent=s.w.ammo+' mm'
+  $('#kit').textContent=scopes[s.kit.scope]+'　·　枪械配件'
+  $('#meters').textContent=s.d
+  $('#less').disabled=!p.range
+  $('#more').disabled=p.range===distances.length-1
+  document.querySelectorAll('[data-mode]').forEach((b,i)=>{
+    b.classList.toggle('on',i===p.mode);b.setAttribute('aria-pressed',i===p.mode)
+  })
+  $('#sound').innerHTML=icon(p.sound?'volume':'mute')
+  $('#sound').title=p.sound?'关闭音效':'开启音效'
+  $('#sound').setAttribute('aria-label',$('#sound').title)
+  $('#start span').textContent=s.stats.shots?'继续训练':'开始训练'
+  const keys=touch?[]:[['left','射击'],['right','开镜'],['V','切镜'],['R','换弹'],['B','单连发'],['A D','横移'],['C','蹲起'],[active?'Esc':'Tab',active?'暂停':'配件']]
+  $('#keys').innerHTML=touch?(active?'':'拖动屏幕瞄准，按住开火键射击'):keys.map(([code,name],i)=>'<span class="'+(i===4||i===5?'optional':'')+'">'+(code.length>3?icon(code):'<kbd>'+code+'</kbd>')+name+'</span>').join('')
+  hud();dirty=true
+}
+function setup(equip=false) {
+  if(equip)model.equip(s.w,s.kit)
+  s.reset();targets.reset();feedbackEnd=0
+  renderer.shadowMap.needsUpdate=true
+  $('#notice').textContent=''
+  overview();save()
+}
+function notify(msg) {
+  $('#notice').textContent=msg
+  noticeUntil=performance.now()+1750
+}
+function resize(){
+  const w=app.clientWidth,h=app.clientHeight
+  lastAspect=w/h
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.65,Math.sqrt(2950000/(w*h))))
+  renderer.setSize(w,h,false)
+  camera.aspect=lastAspect
+  dirty=true
+}
+function currentFov(){return lerp(p.fov,fovs[s.kit.scope],s.aim)}
+function draw() {
+  const scoped=s.aim>.94&&s.kit.scope>0
+  const ads=s.aim>.8
+  const vh=currentFov()*degree
+  camera.fov=2*Math.atan(Math.tan(vh*.5)/Math.max(1.12,lastAspect))/degree
+  camera.position.set(s.x,s.y,0)
+  camera.rotation.set(s.pitch,-s.yaw,0,'YXZ')
+  camera.updateProjectionMatrix()
+  targets.update(s.lanes,p.mode,s.d,s.t,p.speed)
+  if(p.mode===2&&s.stats.hits!==lastHits)renderer.shadowMap.needsUpdate=true
+  lastHits=s.stats.hits
+  renderer.clear()
+  renderer.render(scene,camera)
+  model.render(renderer,lastAspect,s.aim,s.kit.scope,s.kick,s.loading,Math.sin(s.t*3)*.0016,Math.max(0,1-(s.t-s.last)*30))
+  app.classList.toggle('zoom',scoped)
+  $('#scope').style.display=scoped?'block':'none'
+  $('#sight').classList.toggle('ads',ads)
+  $('#sight').style.setProperty('--gap',Math.round(6+8*s.kick+3*Math.abs(s.strafe))+'px')
+  $('#hit').style.opacity=clamp((feedbackEnd-s.t-.18)*10,0,1)
+  $('#feedback').style.opacity=clamp((feedbackEnd-s.t)*9,0,1)
+  $('#reload').style.display=s.end>0?'block':'none'
+  if(s.end>0){
+    $('#reload span').textContent='换弹 '+(s.end-s.t).toFixed(1)+' s'
+    $('#reload i').style.width=s.loading*100+'%'
+  }else if(!s.mag&&!$('#notice').textContent)notify(touch?'点击换弹':'按 R 换弹')
+}
+let lastHits=0
+function frame(now) {
+  if(active){
+    s.strafe=Number(right)-Number(left)
+    s.advance(clamp((now-last)/1000,0,.5))
+    dirty=true
+  }
+  if(noticeUntil&&now>noticeUntil){$('#notice').textContent='';noticeUntil=0}
+  if(dirty){draw();dirty=false}
+  last=now
+  requestAnimationFrame(frame)
+}
+function play(unlocked=false) {
+  if(panel.open||active)return
+  free=unlocked;active=true
+  app.classList.add('running')
+  last=performance.now()
+  overview()
+  if(free&&!touch)notify('当前窗口未锁定鼠标，移动瞄准 · Esc 暂停')
+}
+function pause() {
+  active=false;left=right=false;free=false
+  app.classList.remove('running')
+  s.release();s.aim=0
+  if(document.pointerLockElement===canvas)document.exitPointerLock()
+  $('#notice').textContent=''
+  overview()
+}
+async function start() {
+  if(active||panel.open)return
+  audioOn(p)
+  if(touch||!canvas.requestPointerLock){play(true);return}
+  try{await canvas.requestPointerLock({unadjustedMovement:true})}
+  catch{
+    try{await canvas.requestPointerLock()}
+    catch{play(true)}
+  }
+}
+function openPage(key){
+  if(active)pause()
+  opened=key
+  showPanel(key,s)
+  $('#content').scrollTop=0
+  if(!panel.open)panel.showModal()
+}
+function redrawPanel(equip=false) {
+  const top=$('#content').scrollTop
+  setup(equip);showPanel(opened,s)
+  $('#content').scrollTop=top
+}
+function scopeBy(delta) {
+  const n=s.w.type?6:5
+  s.kit.scope=(s.kit.scope+delta+n)%n
+  model.equip(s.w,s.kit)
+  overview();save()
+  notify(scopes[s.kit.scope])
+}
+function distance(delta){
+  p.range=clamp(p.range+delta,0,distances.length-1)
+  setup()
+  if(active)notify(s.d+' 米 · 新一轮')
+}
+$('#less').onclick=()=>distance(-1)
+$('#more').onclick=()=>distance(1)
+$('#reset').onclick=()=>{setup();notify('本轮已重置')}
+$('#sound').onclick=()=>{p.sound=!p.sound;audioOn(p);overview();save()}
+$('#full').onclick=async()=>{
+  try{
+    if(document.fullscreenElement)await document.exitFullscreen()
+    else await app.requestFullscreen()
+  }catch{notify('请在浏览器中按 F11 全屏')}
+}
+document.onfullscreenchange=()=>{$('#full').innerHTML=icon(document.fullscreenElement?'exit':'full');resize()}
+$('#start').onclick=start
+canvas.onclick=()=>{if(!active)start()}
+$('#close').onclick=$('#done').onclick=()=>panel.close()
+panel.onclose=()=>{opened='';overview();save();document.activeElement?.blur()}
+document.onclick=e=>{
+  const b=e.target.closest('button')
+  if(!b)return
+  const {open,mode,key,value}=b.dataset
+  if(open){openPage(open);return}
+  if(b.id==='newRound'){redrawPanel();return}
+  if(mode!=null&&p.mode!==+mode){p.mode=+mode;setup()}
+  if(key){
+    if(key==='zeroIndex')p.zero=value*100
+    else p[key]=+value
+    redrawPanel(key==='gun')
+  }
+}
+panel.onclick=e=>{
+  if(e.target===panel){
+    const r=panel.getBoundingClientRect()
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)panel.close()
+  }
+}
+panel.onchange=e=>{
+  const el=e.target,key=el.dataset.kit
+  if(key){s.kit[key]=Number(el.value);redrawPanel(true)}
+  if(el.dataset.field&&el.type==='number'){
+    el.value=clamp(Number(el.value),+el.min,+el.max)
+    el.dispatchEvent(new Event('input',{bubbles:true}))
+  }
+}
+panel.oninput=e=>{
+  const el=e.target,key=el.dataset.field
+  if(!key||el.value===''||!el.validity.valid)return
+  const val=+el.value
+  if(/^s\d$/.test(key))p.scoped[+key[1]]=val
+  else p[key]=val
+  document.querySelectorAll('[data-field="'+key+'"]').forEach(i=>{if(i!==el)i.value=val})
+  if(key==='speed')setup()
+  if(opened==='input')updateCm(p)
+  if(key==='volume'){p.sound=true;audioOn(p)}
+  dirty=true
+}
+document.onpointerlockchange=()=>{
+  if(document.pointerLockElement===canvas){free=false;play()}
+  else if(active&&!free)pause()
+}
+document.onpointerlockerror=()=>{if(!active&&!panel.open)play(true)}
+window.addEventListener('blur',()=>{if(active)pause()})
+canvas.oncontextmenu=e=>e.preventDefault()
+canvas.onwheel=e=>{
+  if(active&&s.ads){e.preventDefault();scopeBy(Math.sign(e.deltaY))}
+}
+canvas.onmousedown=e=>{
+  if(!active||touch)return
+  if(e.button===2){s.ads=!s.ads&&s.end<=s.t;return}
+  if(e.button===0)s.pull()
+}
+window.addEventListener('mouseup',e=>{if(e.button===0)s.trigger=false})
+document.addEventListener('mousemove',e=>{
+  if(!active||touch||(!free&&document.pointerLockElement!==canvas))return
+  const v=gain(lerp(p.sens,p.scoped[s.kit.scope],s.aim),currentFov())*degree*p.mouseScale
+  s.aimBy(e.movementX*v,e.movementY*v*p.vertical)
+})
+document.addEventListener('keydown',e=>{
+  if(panel.open)return
+  if(e.code==='Tab'){e.preventDefault();openPage('gun');return}
+  if(!active||e.repeat)return
+  if(/^Digit[1-7]$/.test(e.code)){
+    const slot=Number(e.code.slice(-1))-1
+    if(slot!==p.gun){p.gun=slot;setup(true);notify(s.w.name+' · 新一轮')}
+    return
+  }
+  switch(e.code){
+    case 'KeyV':scopeBy(1);break
+    case 'KeyA':left=true;break
+    case 'KeyD':right=true;break
+    case 'KeyR':s.reload();break
+    case 'KeyC':s.crouch=!s.crouch;hud();break
+    case 'KeyB':if(!s.w.type){s.automatic=!s.automatic;hud()}else notify('此枪仅支持单发');break
+    case 'KeyT':setup();notify('已开始新一轮');break
+    case 'Home':s.centre();break
+    case 'Escape':pause();break
+    case 'Minus':distance(-1);break
+    case 'Equal':distance(1);break
+  }
+})
+document.addEventListener('keyup',e=>{if(e.code==='KeyA')left=false;if(e.code==='KeyD')right=false})
+let finger=null
+canvas.onpointerdown=e=>{if(touch&&active)finger=e}
+canvas.onpointermove=e=>{
+  if(!touch||!active||finger?.pointerId!==e.pointerId)return
+  const speed=currentFov()*degree/canvas.clientWidth
+  s.aimBy((e.clientX-finger.clientX)*speed,(e.clientY-finger.clientY)*speed*p.vertical)
+  finger=e
+}
+canvas.onpointerup=canvas.onpointercancel=()=>{finger=null}
+$('#ta').onclick=()=>{s.ads=!s.ads&&!s.end}
+$('#tr').onclick=()=>s.reload()
+$('#tc').onclick=()=>{s.crouch=!s.crouch;hud()}
+$('#tf').onpointerdown=e=>{e.target.setPointerCapture(e.pointerId);finger=e;s.pull()}
+$('#tf').onpointermove=canvas.onpointermove
+$('#tf').onpointerup=$('#tf').onpointercancel=()=>{s.trigger=false;finger=null}
+window.addEventListener('resize',resize)
+resize()
+setup(true)
+T.DefaultLoadingManager.onLoad=()=>{dirty=true;$('#load').style.display='none';renderer.shadowMap.needsUpdate=true}
+setTimeout(()=>{$('#load').style.display='none'},5000)
+requestAnimationFrame(frame)
