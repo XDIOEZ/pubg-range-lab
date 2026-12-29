@@ -6,6 +6,7 @@
 .ear-score{grid-column:1/-1;font-size:.94rem;white-space:nowrap}
 .ear-score>div{flex:1;display:flex;gap:4px}
 .ear-score i{flex:1;background:#394650;border-radius:1px;height:5px}
+#listening [hidden]{display:none}
 .ear-score i.current{background:var(--gold)}
 .ear-score i.correct{background:#5adbaf}
 .ear-score i.wrong{background:#ff775e}
@@ -16,7 +17,7 @@
 }
 .ear-compass::before{content:'';position:absolute;inset:7%;border-radius:50%;background:repeating-conic-gradient(from 22.25deg,#485964 0 .5deg,transparent .5deg 45deg),radial-gradient(closest-side,transparent 54%,#34434d 54.5%,transparent 55%,transparent 99%,#34434d);border:1px solid #405262}
 .ear-compass button{position:absolute;translate:-50% -50%;display:flex;flex-direction:column;line-height:1.1;gap:4px}
-.ear-way{width:22%;height:15%;min-height:40px;font-size:1rem;border-radius:5px;transition:background .15s,color .15s}
+.ear-way{width:22%;height:15%;min-height:40px;font-size:1rem;border-radius:5px;transition:none}
 .ear-way small{font:600 .8rem/1 var(--num);color:#a5b5bf}
 .ear-way[aria-disabled=true]{cursor:default;color:#a5b5bf}
 .ear-way[aria-disabled=false]:hover{background:#ffc24218;color:var(--gold)}
@@ -28,7 +29,8 @@
 .ear-play{left:50%;top:50%;width:33%;aspect-ratio:1;border-radius:50%;background:#302b1e;color:var(--gold);border:1px solid var(--gold);box-shadow:0 0 0 5px #121e25,0 0 0 6px #695834;font-size:.93rem}
 .ear-play:hover{background:#4e4022}
 .ear-play svg{width:30%;height:30%}
-.ear-controls{display:grid;gap:22px;min-width:0}
+.ear-controls{display:grid;gap:15px;min-width:0}
+.ear-modes button:disabled{opacity:.62}
 .ear-controls label{font-size:.9rem}
 .ear-controls input{flex:1;min-width:0;accent-color:var(--gold)}
 .ear-controls output{font:600 .95rem var(--num);min-width:44px;text-align:right}
@@ -46,8 +48,9 @@
   #listening .ear-main{grid-template-columns:100%;gap:14px;padding:14px 16px 17px}
   #listening .dialogFoot span:last-child{display:none}
   #listening .dialogTitle,#listening .dialogFoot{padding:10px 16px}
-  .ear-compass{max-width:min(322px,39dvh)}
-  .ear-controls{gap:13px}
+  .ear-compass{max-width:min(322px,36dvh)}
+  .ear-controls{gap:10px}
+  .ear-types button{padding-block:7px}
   .ear-message{text-align:center;padding-top:10px}
   .ear-message p{margin-top:4px}
   .ear-actions button{padding-block:10px}

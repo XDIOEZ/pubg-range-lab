@@ -23,7 +23,7 @@ export function bodyCentre(pose,yaw){
   return {x:x*Math.cos(yaw)+z*Math.sin(yaw),y}
 }
 
-export function bodyZone(pose,yaw,dx,y,slopeX=0,slopeY=0){
+export function bodyZone(pose,yaw,dx,y,slopeX=0,slopeY=0,contact){
   // 把弹道在角色根平面的交点移到原点，先旋转水平方向，再消除俯仰。
   const c=Math.cos(yaw),s=Math.sin(yaw)
   const horizontal=Math.sqrt(1+slopeX*slopeX)
@@ -43,5 +43,7 @@ export function bodyZone(pose,yaw,dx,y,slopeX=0,slopeY=0){
     const hit=depth(ax,ay,az,bx,by,bz,r)
     if(hit<nearest){nearest=hit;result=zone}
   }
+  // 换回相对根平面的向前距离，供落点与掩体做同一坐标系的前后比较。
+  if(contact)contact.offset=nearest/length
   return result
 }

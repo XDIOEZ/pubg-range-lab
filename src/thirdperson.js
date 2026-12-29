@@ -262,16 +262,18 @@ export class Trainee{
         elbow:new V(.84*dir,-1,.22),knee:new V(.24*dir,-.06,-1)}
     })
   }
+  releaseGun(){
+    if(!this.gun)return
+    const {geometry,name}=this.gun
+    this.gun.removeFromParent()
+    this.gun=null
+    if(--geometry.userData.users===0){geometry.dispose();profileCache.delete(name)}
+  }
   equip(w,kit){
     // 枪械组合数量多，仅保留当前场上有人使用的几何。
     const key=[w.slug,!!kit.scope,!!kit.muzzle,!!kit.stock,!!kit.grip].join('-')
     if(this.gun?.name!==key){
-      if(this.gun){
-        const {geometry,name}=this.gun
-        this.gun.removeFromParent()
-        geometry.userData.users--
-        if(!geometry.userData.users){geometry.dispose();profileCache.delete(name)}
-      }
+      this.releaseGun()
       this.gun=part(this.weapon,key,g=>rifle(g,w,kit))
       const data=this.gun.geometry.userData
       data.users=(data.users||0)+1
@@ -283,9 +285,11 @@ export class Trainee{
     this.flash.position.z=-weaponLength(w)-.055
   }
   targetPose(stance,t,speed=0,phase=0,player){
-    const pose=samplePose(stance,t,speed,phase)
+    return this.applyPose(samplePose(stance,t,speed,phase),stance==='prone',player,speed)
+  }
+  applyPose(pose,flat,player,speed){
     const {origin,trunk,head,weapon,gun,limbs}=pose
-    const flat=stance==='prone',kick=player?.kick||0
+    const kick=player?.kick||0
     const change=player?Math.sin(Math.PI*player.loading):0
     const pitch=player?clamp(player.pitch,-.14,.55):0
     const blend=player?.blend??1
@@ -336,7 +340,7 @@ export class Trainee{
     }
     return pose
   }
-  pose({t,pitch=0,crouch=0,prone=0,strafe=0,forward=0,kick=0,loading=0,
+  pose({t,pitch=0,crouch=0,prone=0,lean=0,strafe=0,forward=0,kick=0,loading=0,
     speed=Math.hypot(strafe,forward)*3,phase=t*10,terrain}){
     const direction=Math.max(1,Math.hypot(strafe,forward))
     const pace=Math.min(1,speed/(3-1.5*crouch))
@@ -349,13 +353,14 @@ export class Trainee{
     const stride=Math.sin(phase)*pace,change=Math.sin(Math.PI*loading)
     const upDown=(Math.cos(phase*2)*.023-.056*Math.abs(forward))*pace+.003*Math.sin(3*t)
     const body=this.chest
-    body.position.set(.029*stride,1.63-.54*crouch+upDown,.025*kick)
-    this.trunk.rotation.set(-.07*crouch-.081*forward*pace,-.31-.2*change+.06*stride,.05*strafe*pace,'YXZ')
+    // 探身以髋部为支点，肩膀与持枪手跟随，双脚仍贴住当前地面。
+    body.position.set(.029*stride+.31*lean,1.63-.54*crouch+upDown-.07*lean*lean,.025*kick)
+    this.trunk.rotation.set(-.07*crouch-.081*forward*pace,-.31-.2*change+.06*stride,.05*strafe*pace-.45*lean,'YXZ')
     this.head.position.set(.038,-.018-.043*change,-.074+.027*kick)
-    this.head.rotation.set(pitch*.78-.17*change,-.044,-.115)
+    this.head.rotation.set(pitch*.78-.17*change,-.044,-.115-.21*lean)
     const w=this.weapon
     w.position.set(.155,-.16-.055*change,-.073+.042*kick)
-    w.rotation.set(pitch+.08*kick+.39*change,.15*change,-.55*change,'YXZ')
+    w.rotation.set(pitch+.08*kick+.39*change,.15*change,-.55*change-.16*lean,'YXZ')
     this.mag.position.set(0,-.057-.182*change,-.287)
     this.mag.rotation.x=.135
     this.flash.visible=kick>.54&&!this.bow
@@ -412,7 +417,7 @@ export class ThirdPerson{
     this.w=w;this.kit=kit
     this.avatar?.equip(w,kit)
   }
-  update(camera,s,enabled,shoulder=1,point){
+  update(camera,s,enabled,shoulder=1,point,lean=0){
     const prone=clamp((1.09-s.y)/.74,0,1),floor=s.floor??0
     const crouch=clamp((1.63-s.y)/.54,0,1),speed=s.speed||0
     // 由位移推进步态，第一人称枪械起伏与第三人称脚步同相。
@@ -449,7 +454,7 @@ export class ThirdPerson{
     terrain.floor=floor
     terrain.base=groundHeight(body.position.x,body.position.z)
     const pitch=s.pitch+Math.asin(body.matrix.elements[9])
-    this.avatar.pose({t:s.t,pitch,crouch,prone,strafe:s.strafe*body.scale.x,forward:s.forward,
+    this.avatar.pose({t:s.t,pitch,crouch,prone,lean:lean*body.scale.x,strafe:s.strafe*body.scale.x,forward:s.forward,
       kick:s.kick,loading:s.loading,speed,phase:this.phase,terrain})
     return false
   }

@@ -1,0 +1,29 @@
+/* 战斗面板和预警共用顶部中线，窄屏时避开左上统计与右侧配装。 */
+#battle .combatInfo{min-width:210px;gap:6px;padding:10px 14px;z-index:1;line-height:1.1}
+#battleStats{font:650 .9rem/1.3 'Microsoft YaHei UI',system-ui,sans-serif;font-variant-numeric:tabular-nums}
+#battle .combatInfo div{width:100%;height:6px;border-radius:2px;overflow:hidden}
+#battle #hpFill{transition:width .16s ease-out}
+#battle #coverState{font-weight:600;font-size:.88rem;line-height:1.25}
+#coverState[data-tone=warn]{color:var(--gold)}
+#coverState[data-tone=hit]{color:#ff8671}
+#coverState[data-tone=safe]{color:#9ceec0}
+#danger{background:radial-gradient(ellipse at var(--edge-x) var(--edge-y),#fa2a1788 0%,transparent 45%);box-shadow:inset 0 0 95px #ed30168a}
+#battle .enemyHp{height:7px;border-radius:2px}
+#battle .enemyHp.warning::before{font-size:16px;width:22px;line-height:22px;box-shadow:0 1px 5px #3009}
+#battle .enemyHp.warning::after{position:absolute;content:'';top:9px;left:0;width:100%;height:4px;transform:scaleX(var(--remaining));transform-origin:left;background:var(--gold);box-shadow:0 1px 4px #210b}
+@media(max-width:1180px){
+  #battle .combatInfo{left:var(--edge);transform:none;top:calc(var(--bar) + 98px)}
+}
+@media(max-width:900px),(max-height:600px){
+  #battle .combatInfo{top:calc(var(--bar) + 78px);padding:7px 9px;gap:3px}
+  #battleStats{font-size:.81rem}
+  #battle #coverState{font-size:.8rem}
+}
+@media(max-width:510px){
+  #battle .combatInfo{min-width:0;padding:6px 8px}
+  #battleStats{font-size:.75rem;letter-spacing:-.04em}
+}
+@media(max-height:490px) and (min-width:680px){
+  .running #battle .combatInfo{top:14px;left:50%;transform:translateX(-42%);min-width:0}
+  .running:has(#battle:not([hidden])) #report div:nth-child(n+3){display:none}
+}

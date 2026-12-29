@@ -28,7 +28,7 @@ export const ammoLabel=w=>/^[0-9.]+$/.test(w.ammo)?w.ammo+' mm':w.ammo
 export function slotKit(p){return {gun:p.gun,kit:{...p.kits[p.gun]}}}
 export function useSlot(p,index){
   const saved=p.saved[index]
-  if(!saved||p.mode===3&&weapons[saved.gun].utility)return false
+  if(!saved||p.mode>=2&&weapons[saved.gun].utility)return false
   p.gun=saved.gun
   p.kits[p.gun]={...saved.kit}
   return true

@@ -1,30 +1,80 @@
 import * as T from 'three'
 import {canvasMap,mesh,quad,randomSeq} from './mesh.js'
-const rnd=randomSeq(65142)
-// 远处山脊逐层淡入天色，近处树冠由同一组枝条逐级分叉绘制。
-function mountains(parent,z,height,base,shade) {
-  const cols=360,rows=14
-  const geometry=new T.PlaneGeometry(1900,1,cols,rows)
-  const pos=geometry.attributes.position,colors=[]
-  const temp=new T.Color()
-  for(let i=0;i<=cols;i++){
-    const x=pos.getX(i)
-    const peak=height*(.82+.19*Math.sin(i*.094+z)+.07*Math.cos(i*.27)+.07*rnd())
-    for(let j=0;j<=rows;j++){
-      const k=i+j*(cols+1), v=j/rows
-      const y=(1-v)*peak-8
-      pos.setXYZ(k,x+3*rnd(),y,-rnd()*3-8*Math.cos(i/6)+v*42)
-      temp.setHex(base).lerp(new T.Color(shade),Math.min(1,v*1.5)).multiplyScalar(.92+.13*rnd())
-      colors[3*k]=temp.r;colors[3*k+1]=temp.g;colors[3*k+2]=temp.b
+
+// 将平滑噪声按山坡方向拉长，用一张小贴图保留远近山石的明暗纹理。
+function rocks(){
+  const rnd=randomSeq(864),side=256
+  const values=new Float32Array(side*side),data=new Uint8ClampedArray(side*side*4)
+  for(let n=4;n<=256;n*=2){
+    const scale=n/side,layer=Float32Array.from({length:n*n},()=>2*rnd()-1)
+    for(let y=0;y<side;y++)for(let x=0;x<side;x++){
+      const i=x*scale,j=y*scale,u=i%1,v=j%1
+      const a=i|0,b=(a+1)%n,k=(j|0)*n,l=(k+n)%layer.length
+      const low=layer[k+a]*(1-u)+layer[k+b]*u
+      values[y*side+x]+=low*(1-v)+(layer[l+a]*(1-u)+layer[l+b]*u)*v
     }
   }
-  geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3))
-  geometry.computeVertexNormals()
-  const ob=mesh(parent,geometry,new T.MeshBasicMaterial({vertexColors:true,fog:false}),0,0,z)
-  ob.castShadow=false
+  for(let i=0;i<values.length;i++){
+    const value=226+17*(values[i]-values[(i+3)%values.length])
+    data[4*i]=data[4*i+1]=data[4*i+2]=value
+    data[4*i+3]=255
+  }
+  const tex=new T.DataTexture(new Uint8Array(data.buffer),side,side)
+  tex.wrapS=tex.wrapT=T.RepeatWrapping
+  tex.magFilter=T.LinearFilter;tex.minFilter=T.LinearMipmapLinearFilter
+  tex.generateMipmaps=true;tex.needsUpdate=true
+  return tex
 }
-function pine(type) {
-  const map=canvasMap(400,768,c=>{
+// 山脊围合整个场地。三层共享一个网格，褶皱的受光面、雪线与谷雾只在创建时计算。
+function mountains(root) {
+  const cols=596,rows=5
+  const g=new T.PlaneGeometry(1,1,cols,rows)
+  const pos=g.attributes.position,colors=[],sun=new T.Vector3(35,45,21).normalize()
+  const normal=new T.Vector3(),paint=new T.Color(),snow=new T.Color(0xf3f2e9)
+  const layers=[
+    [596,181,0x8fa7bc,0xc0d2dc,3.5],
+    [437,121,0x6b8b9b,0xb4c9ce,1.6],
+    [328,74,0x526d6b,0x9bb7b0,5.2]
+  ]
+  const positions=[],indices=[],uv=[]
+  for(const [radius,height,peak,fog,phase] of layers){
+    const offset=positions.length/3
+    const top=new T.Color(peak),haze=new T.Color(fog)
+    for(let i=0;i<=cols;i++){
+      const a=i*Math.PI*2/cols, s=Math.sin(a),c=Math.cos(a)
+      const ridge=.78+.15*Math.sin(a*7+phase)+.084*Math.cos(a*19-phase)+.044*Math.sin(a*49+phase)+.019*Math.cos(a*118)
+      for(let j=0;j<=rows;j++){
+        const v=j/rows,t=a+phase+.04*v
+        const fold=22*Math.sin(t*10)+9*Math.cos(t*28)+4*Math.sin(t*62+v)+1.7*Math.sin(t*157+v*4)
+        const r=radius+fold-v*height*.54
+        pos.setXYZ(i+j*(cols+1),s*r,(1-v)*ridge*height-7,-c*r)
+      }
+    }
+    g.computeVertexNormals()
+    for(let i=0;i<pos.count;i++){
+      const v=Math.floor(i/(cols+1))/rows
+      const light=normal.fromBufferAttribute(g.attributes.normal,i).dot(sun)
+      paint.copy(top)
+      if(height===181){
+        const frost=T.MathUtils.smoothstep(pos.getY(i)/height+.15*normal.y,.75,1.13)
+        paint.lerp(snow,frost*.71)
+      }
+      paint.multiplyScalar(.87+.32*light).lerp(haze,.11+.73*v).multiplyScalar(1.105)
+      uv.push(i%(cols+1)/cols*Math.round(radius/90)+.26*v+.07*normal.x,v*.52)
+      colors.push(paint.r,paint.g,paint.b)
+      positions.push(pos.getX(i),pos.getY(i),pos.getZ(i))
+    }
+    for(const i of g.index.array)indices.push(i+offset)
+  }
+  const ring=new T.BufferGeometry().setIndex(indices)
+  ring.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+  ring.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  ring.setAttribute('position',new T.Float32BufferAttribute(positions,3))
+  mesh(root,ring,new T.MeshBasicMaterial({vertexColors:true,fog:false,map:rocks()}),0,0,-150).castShadow=false
+}
+function pine(type,rnd) {
+  const map=canvasMap(320,608,c=>{
+    c.scale(.8,.79)
     c.fillStyle='#392e27'
     c.beginPath();c.moveTo(192,768);c.lineTo(201,30);c.lineTo(210,768);c.fill()
     for(let i=0;i<166;i++){
@@ -46,23 +96,22 @@ function pine(type) {
       }
     }
   })
-  return new T.MeshLambertMaterial({map,alphaTest:.4,side:T.DoubleSide,emissive:0x101511})
+  return new T.MeshBasicMaterial({map,alphaTest:.41,side:T.DoubleSide,color:0xf0f6ea})
 }
 export function flora(root) {
-  mountains(root,-715,179,0xcedaea,0x96afc7)
-  mountains(root,-550,111,0x859cad,0x93a9b3)
-  mountains(root,-455,73,0x607984,0x95a59f)
-  const trees=[pine(0),pine(1),pine(2)]
+  mountains(root)
+  const rnd=randomSeq(65142)
+  const trees=[0,1,2].map(i=>pine(i,rnd))
   function tree(x,z,size){
     const m=trees[Math.floor(rnd()*3)]
     const ob=quad(root,x,size*.48,z,size*.56,size,m)
     ob.rotation.y=Math.atan2(-x,-z)+rnd()*.65-.325
-    if(z>-335)quad(root,x,size*.48,z,size*.52,size,m).rotation.y=ob.rotation.y+Math.PI/2
+    if(Math.abs(x)<54&&z>-335)quad(root,x,size*.48,z,size*.52,size,m).rotation.y=ob.rotation.y+Math.PI/2
   }
-  for(let j=0;j<320;j++)tree((rnd()-.5)*520,-340-rnd()*70,14+rnd()*36)
-  for(let j=0;j<100;j++)tree((rnd()-.5)*176,39+rnd()*36,9+rnd()*24)
+  for(let j=0;j<268;j++)tree((rnd()-.5)*520,-340-rnd()*70,14+rnd()*36)
+  for(let j=0;j<76;j++)tree((rnd()-.5)*176,39+rnd()*36,9+rnd()*24)
   for(const side of [-1,1]) {
-    for(let j=0;j<220;j++){
+    for(let j=0;j<178;j++){
       const z=28-rnd()**1.35*375
       const x=side*(35+rnd()*45)
       tree(x,z,10+rnd()*19)

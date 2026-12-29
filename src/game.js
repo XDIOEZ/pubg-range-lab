@@ -1,32 +1,40 @@
 import * as T from 'three'
-import {Session,defaults} from './session.js'
+import {Session,defaults,timers} from './session.js'
 import {weapons,motionNames,distances,gain,degree,lerp,clamp,zoneName} from './ballistics.js'
-import {icons,icon,$,showPanel,updateCm,drawPattern} from './ui.js'
+import {icons,icon,$,showPanel,updateCm} from './ui.js'
 import {ThirdPerson} from './thirdperson.js'
 import {Arena} from './arena.js'
 import {restore,ammoLabel,opticName,zoomFov,kitFor,slotKit,useSlot,modeNames,presetFor,presetNames} from './arsenal.js'
-import {equipment} from './equipment.js'
+import {equipment,gunChoices} from './equipment.js'
+import {drawPattern} from './recoilview.js'
 import {openListening} from './listen.js'
 import {UtilityFx} from './utilityFx.js'
-import {groundHeight} from './grounds.js'
+import {groundHeight,viewpoint} from './grounds.js'
 import {postureName,postures,trace} from './field.js'
 import {setupOptic} from './optic.js'
 import {landscape} from './valley.js'
 import {Targets} from './targets.js'
 import {Viewmodel} from './viewmodel.js'
-import {audioOn,sound,enemyShot} from './audio.js'
+import {audioOn,sound,enemyShot,updateFootsteps} from './audio.js'
+import {ImpactFx} from './impact.js'
+import {exercises,switchMs,timeName,readBook,chooseExercise,applyRecord,remember,keepField} from './training.js'
+import {stageName} from './scoreboard.js'
+import {updateGuide,converge,avoidCover} from './camera.js'
 
 const app=$('#app'),canvas=$('#scene'),panel=$('#panel')
-const startVss=new URLSearchParams(location.search).get('drill')==='vss'
+const drill=new URLSearchParams(location.search).get('drill')
+const startVss=drill==='vss'
 const storageKey='valley.range.v1'
 const p=structuredClone(defaults)
 try { restore(p,JSON.parse((startVss&&localStorage.getItem(storageKey+'.vss'))||localStorage.getItem(storageKey))) } catch {}
 function selectVss(){
-  Object.assign(p,{gun:weapons.findIndex(w=>w.slug==='vss'),range:distances.indexOf(300),mode:1,layout:0,posture:0,zero:300,duration:0})
+  Object.assign(p,{gun:weapons.findIndex(w=>w.slug==='vss'),range:distances.indexOf(300),mode:1,layout:0,posture:0,zero:300,duration:0,endless:0})
 }
 let openScope=startVss
 if(startVss)selectVss()
-function save(){try{localStorage.setItem(startVss?storageKey+'.vss':storageKey,JSON.stringify(p))}catch{}}
+function save(){
+  try{localStorage.setItem(startVss?storageKey+'.vss':storageKey,JSON.stringify({...p,...s.savedField}))}catch{}
+}
 // 枪模独立渲染，主相机保留远靶各图层的深度精度。
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(60,1,.14,1600)
 let renderer
@@ -43,43 +51,44 @@ renderer.shadowMap.autoUpdate=false
 renderer.shadowMap.needsUpdate=true
 landscape(scene)
 const targets=new Targets(scene),model=new Viewmodel(),s=new Session(p,event)
-const third=new ThirdPerson(scene),arena=new Arena(scene),fx=new UtilityFx(scene)
+const third=new ThirdPerson(scene),arena=new Arena(scene),fx=new UtilityFx(scene),impacts=new ImpactFx(scene)
+const historyKey=storageKey+'.rounds'
+s.book=[]
+try{s.book=readBook(localStorage.getItem(historyKey))}catch{}
 const touch=matchMedia('(pointer:coarse)').matches
 let active=false,free=false,opened='',feedbackEnd=0,last=performance.now(),dirty=true
-let lastAspect=1,noticeUntil=0,killEnd=0,viewDepth=0
+let lastAspect=1,noticeUntil=0,killEnd=0,viewDepth=0,viewTime=0,side=p.shoulder,hudDirty=false
 const keysDown=new Set(),aimPoint=new T.Vector3(),stick={x:0,y:0}
 const stage=$('#altitude'),streak=$('#streak')
-const pauseButton=document.createElement('button')
-pauseButton.id='pause';pauseButton.textContent='暂停';pauseButton.hidden=true;pauseButton.style.display='none'
-$('.actions').append(pauseButton)
-if(touch){app.classList.add('touch');pauseButton.hidden=false;pauseButton.style.display='inline-flex'}
-pauseButton.onclick=pause
+if(touch)app.classList.add('touch')
+$('#pause').onclick=pause
 icons()
-function event(kind,r) {
+function event(kind,r,contact) {
   if(kind==='finish'){
-    if(s.limit){
-      // 仅对比训练条件相同的两轮，保留上一轮的配置与结果。
-      const id=[s.limit,p.motion,s.d,p.speed,p.armor,p.zero,p.layout,p.posture].join('/')
-      const a=s.stats
-      const now={id,name:s.w.name+' · '+opticName(s.w,s.kit.scope),hits:a.hits,track:Math.round(100*a.tracked/s.limit)}
-      const prev=p.lastRun
-      if(prev?.id===id){
-        const signed=n=>n>0?'+'+n:String(n)
-        a.compare='对比上一轮（'+prev.name+'） · 命中数 '+signed(now.hits-prev.hits)+' · 跟枪覆盖率变化 '+signed(now.track-prev.track)+' 个百分点'
-      }
-      p.lastRun=now;save()
+    if(!s.w.utility&&(s.stats.shots||s.combat||s.limit)){
+      s.result=remember(s,s.book)
+      if(s.circuit)s.circuit.runs[s.circuit.index]=s.result.r
+      try{localStorage.setItem(historyKey,JSON.stringify(s.book))}
+      catch{s.result.unsaved=true}
     }
-    pause();openPage('review');return
+    openPage('review');return
   }
   if(kind==='enemy'){
-    enemyShot(clamp((r.x-s.x)/5,-1,1))
+    const dx=r.x-s.x,dz=r.z-s.z
+    enemyShot((Math.cos(s.yaw)*dx+Math.sin(s.yaw)*dz)/Math.max(1,Math.hypot(dx,dz)))
     return
   }
   if(kind==='wave'){notify('第 2 波 · 新对手入场');return}
+  if(kind==='pellet'){
+    impacts.show(r,s)
+    if(r.zone)hudDirty=true
+    return
+  }
   sound(kind,s.w,r)
   if(kind==='impact'){
+    if(!s.w.utility)impacts.show(contact,s)
     if(r.beyond)notify('超过该武器模拟射程')
-    else if(r.blocked&&r.index!==-1)notify('射线受到遮挡')
+    else if(r.blocked&&r.index!==-1)notify(r.material==='cover'?'击中掩体':'地形遮挡')
     else if(r.wrong)notify('瞄准黄色标记的训练员')
     else if(r.point)fx.show(s.w,r.point,s.t)
     if(r.down){
@@ -96,9 +105,10 @@ function event(kind,r) {
       feedbackEnd=s.t+.37
     }
   }
-  hud()
+  hudDirty=true
 }
 function hud() {
+  hudDirty=false
   const a=s.stats
   $('#accuracy').textContent=a.shots?Math.round(100*a.hits/a.shots)+'%':'—'
   $('#shots').textContent=a.hits+' / '+a.shots
@@ -111,12 +121,14 @@ function hud() {
   $('#tc').setAttribute('aria-pressed',s.crouch)
   $('#tz').setAttribute('aria-pressed',s.prone)
   $('#tb').hidden=s.w.fireModes.length<2
+  $('#tv').hidden=s.w.slots.scope.length<2
   const list=$('#bullets')
   list.classList.toggle('dense',s.capacity>50)
   if(list.childElementCount!==s.capacity)list.innerHTML='<i></i>'.repeat(s.capacity)
   for(let i=0;i<s.capacity;i++)list.children[i].classList.toggle('used',i>=s.mag)
 }
 function overview(){
+  $('#pause').hidden=!touch||!active
   $('#currentGun').textContent=s.w.name
   $('#caliber').textContent=ammoLabel(s.w)
   const preset=presetNames[presetFor(s.w,s.kit)]
@@ -128,20 +140,22 @@ function overview(){
   $('#camera').setAttribute('aria-pressed',p.third)
   $('#shoulder').hidden=!p.third
   $('#shoulder').textContent=p.shoulder>0?'右肩':'左肩'
-  $('#formation').hidden=!!s.combat
-  $('#formation').innerHTML=icon('team')+'<span>'+(['全场','单排','单人'][p.layout])+' · '+(p.posture?postureName[postures[p.posture-1]]:'混合姿态')+'</span>'+icon('down')
-  $('#track').hidden=p.mode!==1
-  $('#track').textContent=motionNames[p.motion]+' · '+p.speed+' m/s · '+(p.duration?p.duration+' 秒':'自由')+'  ⚙'
-  $('#clock').hidden=p.mode!==1||!active
+  $('#formation').innerHTML=s.combat?icon('battle')+['标准对手','进阶对手'][p.difficulty]+icon('down'):icon('team')+'<span>'+(['全场','单排','单人'][p.layout])+' · '+(p.posture?postureName[postures[p.posture-1]]:'混合姿态')+'</span>'+icon('down')
+  const duration=s.limit?s.limit+' 秒':'自由'
+  $('#track').hidden=p.mode===3||p.mode===0&&!s.limit&&!s.endless
+  $('#track').textContent=(s.circuit?stageName(s.circuit.index)+' · '+duration:
+    p.mode===1?motionNames[p.motion]+' · '+p.speed+' m/s · '+duration:
+    p.mode===2?'命中黄色标记 · '+duration:(s.endless?'持续练习 · ':'')+duration)+'  ⚙'
+  $('#clock').hidden=!active||(!s.limit&&p.mode!==1&&p.mode!==2)
   document.querySelectorAll('[data-mode]').forEach((b,i)=>{
     b.classList.toggle('on',i===p.mode);b.setAttribute('aria-pressed',i===p.mode)
   })
   $('#sound').innerHTML=icon(p.sound?'volume':'mute')
   $('#sound').title=p.sound?'关闭音效':'开启音效'
   $('#sound').setAttribute('aria-label',$('#sound').title)
-  $('#start span').textContent=s.finished?'再练一轮':s.stats.elapsed?'继续训练':'开始训练'
-  const keys=touch?[]:[['WASD','移动'],['Shift','跑步'],['left','射击'],['right','开镜'],['C','蹲起'],['Z','趴下'],['F','视角'],['R','换弹'],['V','切镜'],[active?'Esc':'Tab',active?'暂停':'配装']]
-  $('#keys').innerHTML=touch?(active?'':'左侧移动，右侧滑动瞄准，按住开火键射击'):keys.map(([code,name])=>'<span class="'+(['Shift','R','V'].includes(code)?'optional':'')+'">'+(code==='left'||code==='right'?icon(code):'<kbd>'+code+'</kbd>')+name+'</span>').join('')
+  $('#start span').textContent=s.finished&&s.circuit?(s.circuit.index===2?'再练 90 秒':'继续下一项'):s.finished?'再练一轮':s.stats.elapsed?'继续训练':'开始训练'
+  const keys=touch?[]:[['WASD','移动'],['Shift','跑步'],['left','射击'],['right','开镜'],['C','蹲起'],['Z','趴下'],['F','视角'],['Q/E','探身'],['R','换弹'],['V','切镜'],[active?'Esc':'Tab',active?'暂停':'配装']]
+  $('#keys').innerHTML=touch?(active?'':'左侧移动，右侧滑动瞄准，按住开火键射击'):keys.map(([code,name])=>'<span class="'+(['Shift','R','V','Q/E'].includes(code)?'optional':'')+'">'+(code==='left'||code==='right'?icon(code):'<kbd>'+code+'</kbd>')+name+'</span>').join('')
   hud();dirty=true
 }
 function equipModels(){
@@ -149,14 +163,35 @@ function equipModels(){
   model.equip(s.w,s.kit)
   third.equip(s.w,s.kit)
 }
-function setup(equip=false,keepPosition=equip) {
-  if(p.mode===3&&s.w.utility){p.gun=0;equip=true}
+function setup(equip=false,keepPosition=equip,circuit=null) {
+  if(p.mode>=2&&s.w.utility){p.gun=0;equip=true}
+  if(s.w.slug!=='vss')openScope=false
+  s.circuit=circuit;s.result=null
+  if(circuit)circuit.runs.length=circuit.index
   if(equip)equipModels()
-  fx.clear()
-  s.reset(keepPosition);feedbackEnd=0;killEnd=0;viewDepth=s.d
+  fx.clear();impacts.clear()
+  s.reset(keepPosition);feedbackEnd=0;killEnd=0;viewDepth=s.d;viewTime=0;side=p.shoulder
   renderer.shadowMap.needsUpdate=true
   $('#notice').textContent=''
   overview();save()
+}
+function leaveExercise(){
+  Object.assign(p,s.savedField)
+  s.savedField=null;s.circuit=null
+}
+function beginExercise(id){
+  s.savedField??=keepField(p)
+  const circuit=id==='course'?{index:0,runs:[]}:null
+  chooseExercise(p,circuit?0:Number(id))
+  openScope=false;setup(true,false,circuit)
+}
+function nextRound(){
+  if(!s.circuit){setup();return}
+  if(s.circuit.index===2)beginExercise('course')
+  else{
+    chooseExercise(p,++s.circuit.index)
+    setup(true,false,s.circuit)
+  }
 }
 function notify(msg) {
   $('#notice').textContent=msg
@@ -165,8 +200,8 @@ function notify(msg) {
 function resize(){
   const w=app.clientWidth,h=app.clientHeight
   lastAspect=w/h
-  renderer.setPixelRatio(Math.min(devicePixelRatio,1.65,Math.sqrt(2950000/(w*h))))
-  renderer.setSize(w,h,false)
+  const [scale,maxRatio,pixels]=[[1,1.65,2950000],[.78,1,940000],[1.36,2.25,5200000]][p.quality]
+  renderer.setDrawingBufferSize(w,h,Math.min(devicePixelRatio*scale,maxRatio,Math.sqrt(pixels/(w*h))))
   camera.aspect=lastAspect
   dirty=true
 }
@@ -176,35 +211,59 @@ function draw() {
   const ads=s.aim>.8
   const vh=currentFov()*degree
   camera.fov=2*Math.atan(Math.tan(vh*.5)/Math.max(1.12,lastAspect))/degree
-  camera.position.set(s.x,s.y+s.floor,s.z)
+  const eye=viewpoint(s)
+  camera.position.copy(eye)
   camera.rotation.set(s.pitch,-s.yaw,0,'YXZ')
   // 过肩镜头对齐瞄准方向上的人体。走到靶侧方或背后仍能正常回望。
   const depth=(active||p.third)?trace(s,s.yaw,s.pitch,true):0
+  const dt=Math.max(0,s.t-viewTime);viewTime=s.t
   const meters=$('#meters')
   const reading=active&&depth?Math.round(depth/Math.cos(s.pitch)):s.d
   if(meters.textContent!==String(reading))meters.textContent=reading
   $('#distance').classList.toggle('measured',!!active&&!!depth)
-  // 准星离开人物时延续上一次视距，避免镜头在相邻两排之间来回跳。
-  if(depth)viewDepth=depth
-  camera.getWorldDirection(aimPoint).multiplyScalar(viewDepth/Math.max(.12,Math.cos(s.pitch))).add(camera.position)
-  const first=third.update(camera,s,p.third,p.shoulder,aimPoint)
+  // 过肩视距平滑过渡，实际准星独立投影到当前目标，切换远近时不甩动视角。
+  if(depth)viewDepth=active?converge(viewDepth,depth,dt):depth
+  side=active?lerp(side,p.shoulder,1-Math.exp(-dt*19)):p.shoulder
+  camera.getWorldDirection(aimPoint).multiplyScalar(viewDepth/Math.max(.09,Math.cos(s.pitch))).add(camera.position)
+  let first=third.update(camera,s,p.third,side,aimPoint,eye.lean)
+  if(active)updateFootsteps(s,third.phase)
+  if(touch)$('#ta').setAttribute('aria-pressed',s.ads)
   if(p.third&&s.aim<1){
     const pos=camera.position
     pos.x=clamp(pos.x,-23.72,23.72);pos.z=clamp(pos.z,-319.72,19.72)
     pos.y=Math.max(pos.y,groundHeight(pos.x,pos.z)+.22)
+    if(s.combat)avoidCover(s,pos)
+    // 越肩相机被墙或掩体压到角色内部时，临时切回眼睛位置。
+    if(!first&&Math.hypot(pos.x-eye.x,pos.z-eye.z,pos.y-eye.y)<.68){
+      third.avatar.root.visible=false
+      pos.copy(eye)
+      first=true
+    }
     camera.lookAt(aimPoint)
   }
+  if(eye.lean)camera.rotateZ(-.135*eye.lean)
   camera.updateProjectionMatrix()
   targets.update(s,camera,app.clientHeight)
   arena.update(camera,s,active)
-  fx.update(s.t)
-  if(p.mode===1&&active){
-    const a=s.stats
-    $('#clock').textContent=(s.limit?Math.ceil(s.limit-a.elapsed)+' s · ':'')+'跟枪 '+(a.elapsed?Math.round(a.tracked/a.elapsed*100):0)+'%'
+  fx.update(s.t);impacts.update(s.t)
+  updateGuide(s,camera,active,scoped,depth,viewDepth,eye)
+  const clock=$('#clock')
+  if(!clock.hidden){
+    const a=s.stats,ms=switchMs(a)
+    const metric=p.mode===1?'跟枪 '+(a.elapsed?Math.round(a.tracked/a.elapsed*100):0)+'%':
+      p.mode===2?'切靶 '+a.hits+(ms==null?'':' · '+timeName(ms)):'命中 '+a.hits
+    const left=s.limit?Math.ceil(s.limit-a.elapsed):0
+    const value=(s.circuit?s.circuit.index+1+' / 3　':'')+(left?left+' 秒 · ':'')+metric
+    if(clock.textContent!==value)clock.textContent=value
+    clock.classList.toggle('final',left>0&&left<=5)
   }
-  stage.textContent=(s.floor<.01?'低地':s.floor>=3.39?'高台':'坡道')+' · '+s.floor.toFixed(1)+' m'
+  const level=(s.floor<.01?'低地':s.floor>=3.39?'高台':'坡道')+' · '+s.floor.toFixed(1)+' m'
+  if(stage.textContent!==level)stage.textContent=level
   streak.hidden=s.t>=killEnd
-  $('#zeroHud').textContent=scoped?'归零 '+p.zero+' 米':''
+  if(scoped){
+    const zero='归零 '+p.zero+' 米'
+    if($('#zeroHud').textContent!==zero)$('#zeroHud').textContent=zero
+  }
   $('#zeroHud').hidden=!scoped
   renderer.clear()
   renderer.render(scene,camera)
@@ -219,20 +278,32 @@ function draw() {
   if(s.end>0){
     $('#reload span').textContent='换弹 '+(s.end-s.t).toFixed(1)+' s'
     $('#reload i').style.width=s.loading*100+'%'
-  }else if(!s.mag&&!$('#notice').textContent)notify(touch?'点击换弹':'按 R 换弹')
+  }else if(!p.autoReload&&!s.mag&&!$('#notice').textContent)notify(touch?'点击换弹':'按 R 换弹')
+}
+// 先把旧按键状态推进到输入到达时刻，避免低帧率下短按被拉长为一整帧。
+function advance(now){
+  if(!active||now<=last)return
+  const dt=Math.min(.5,(now-last)/1000)
+  last=now
+  s.strafe=stick.x||Number(keysDown.has('KeyD'))-Number(keysDown.has('KeyA'))
+  s.forward=stick.y||Number(keysDown.has('KeyW'))-Number(keysDown.has('KeyS'))
+  s.sprint=keysDown.has('ShiftLeft')||keysDown.has('ShiftRight')||Math.hypot(stick.x,stick.y)>.94
+  s.peek=Number(keysDown.has('KeyE'))-Number(keysDown.has('KeyQ'))
+  s.advance(dt)
+  dirty=true
 }
 function frame(now) {
-  if(active){
-    s.strafe=stick.x||Number(keysDown.has('KeyD'))-Number(keysDown.has('KeyA'))
-    s.forward=stick.y||Number(keysDown.has('KeyW'))-Number(keysDown.has('KeyS'))
-    s.sprint=keysDown.has('ShiftLeft')||keysDown.has('ShiftRight')||Math.hypot(stick.x,stick.y)>.94
-    s.advance(clamp((now-last)/1000,0,.5))
-    dirty=true
-  }
+  advance(now)
   if(noticeUntil&&now>noticeUntil){$('#notice').textContent='';noticeUntil=0}
+  if(hudDirty)hud()
   if(dirty){draw();dirty=false}
-  last=now
   requestAnimationFrame(frame)
+}
+for(const input of ['pointerdown','pointerup','pointercancel','keydown','keyup','wheel']){
+  window.addEventListener(input,e=>{
+    const now=performance.now()
+    advance(e.timeStamp>0&&e.timeStamp<=now&&now-e.timeStamp<1000?e.timeStamp:now)
+  },{capture:true,passive:true})
 }
 function play(unlocked=false) {
   if(panel.open||active)return
@@ -244,7 +315,7 @@ function play(unlocked=false) {
   if(free&&!touch)notify('当前窗口未锁定鼠标，移动瞄准 · Esc 暂停')
 }
 function pause() {
-  active=false;keysDown.clear();free=false;stick.x=stick.y=0
+  active=false;keysDown.clear();fingers.clear();free=false;stick.x=stick.y=0
   $('#stick i').style.transform=''
   app.classList.remove('running')
   s.release();s.aim=0
@@ -254,7 +325,7 @@ function pause() {
 }
 async function start() {
   if(active||panel.open||$('#listening'))return
-  if(s.finished)setup()
+  if(s.finished)nextRound()
   audioOn(p)
   if(touch||!canvas.requestPointerLock){play(true);return}
   try{await canvas.requestPointerLock({unadjustedMovement:true})}
@@ -267,12 +338,14 @@ function openPage(key){
   if(active)pause()
   opened=key
   showPanel(key,s)
-  $('#content').scrollTop=0
   if(!panel.open)panel.showModal()
+  $('#content').scrollTop=0
 }
 function redrawPanel(equip=false) {
   const top=$('#content').scrollTop
-  setup(equip);showPanel(opened,s)
+  if(equip)setup(true,!s.limit,s.circuit)
+  else setup()
+  showPanel(opened,s)
   $('#content').scrollTop=top
 }
 function scopeBy(delta) {
@@ -301,7 +374,7 @@ $('#shoulder').onclick=()=>view(-p.shoulder)
 $('#listen').onclick=()=>openListening(p)
 $('#less').onclick=()=>distance(-1)
 $('#more').onclick=()=>distance(1)
-$('#reset').onclick=()=>{setup();notify('本轮已重置')}
+$('#reset').onclick=()=>{setup(false,false,s.circuit);notify('本轮已重置')}
 $('#sound').onclick=()=>{p.sound=!p.sound;audioOn(p);overview();save()}
 $('#full').onclick=async()=>{
   try{
@@ -322,12 +395,28 @@ panel.onclose=()=>{opened='';overview();save();document.activeElement?.blur()}
 document.onclick=e=>{
   const b=e.target.closest('button')
   if(!b)return
-  const {open,mode,key,value,family,gun,preset,store,use}=b.dataset
-  if(family){$('#content').innerHTML=equipment(s,family);return}
+  const {open,mode,key,value,family,gun,preset,store,use,exercise,replay}=b.dataset
+  if(exercise!=null||replay!=null){
+    if(replay!=null){
+      s.savedField??=keepField(p)
+      applyRecord(p,s.book[+replay]);openScope=false;setup(true,false)
+    }
+    else beginExercise(exercise)
+    panel.close();start();return
+  }
+  if(b.id==='finishRound'){s.finish();return}
+  if(b.id==='leaveExercise'){leaveExercise();setup(true,false);panel.close();return}
+  if(b.dataset.compare!=null){
+    if(useSlot(p,+b.dataset.compare)){setup(true,false,s.circuit);panel.close();start()}
+    return
+  }
+  if(b.id==='restore'){resize();return}
+  if(family){$('#gunSearch').value='';$('#content').innerHTML=equipment(s,family);return}
   if(gun!=null){p.gun=+gun;redrawPanel(true);return}
   if(preset!=null){p.kits[p.gun]=kitFor(s.w,+preset);redrawPanel(true);return}
   if(store!=null){
     p.saved[+store]=slotKit(p);save()
+    $('#gunSearch').value=''
     $('#content').innerHTML=equipment(s)
     $('#foot').textContent='已存入配装 '+('ABC'[+store])
     return
@@ -336,13 +425,24 @@ document.onclick=e=>{
   if(b.id==='resetTune'){delete p.tuning[s.w.slug];showPanel('tune',s);return}
   if(open){openPage(open);return}
   if(b.id==='vssPractice'){
+    s.savedField??=keepField(p)
     selectVss();openScope=true;setup(true,false);panel.close();notify('VSS · 开始训练后自动开镜');return
   }
   if(b.id==='newRound'){redrawPanel();return}
-  if(mode!=null&&p.mode!==+mode){p.mode=+mode;if(p.mode===2&&p.layout===2)p.layout=1;setup()}
+  if(mode!=null&&(p.mode!==+mode||s.savedField)){
+    if(s.savedField)leaveExercise()
+    p.mode=+mode
+    if(p.mode===2&&p.layout===2)p.layout=1
+    setup()
+  }
   if(key){
     if(key==='zeroIndex'){p.zero=value*100;showPanel(opened,s);save();dirty=true;return}
-    else if(key==='seconds')p.duration=+value*30
+    else if(['holdAds','autoReload','quality'].includes(key)){
+      p[key]=+value
+      if(key==='quality')resize()
+      showPanel(opened,s);save();return
+    }
+    else if(key==='seconds')p[timers[p.mode]]=+value*30
     else p[key]=+value
     if(p.mode===2&&p.layout===2)p.layout=1
     redrawPanel()
@@ -355,12 +455,23 @@ panel.onclick=e=>{
   }
 }
 panel.onchange=e=>{
+  if(e.target.id==='previewPose'){drawPattern(s);return}
   const el=e.target,key=el.dataset.kit
   if(key){s.kit[key]=Number(el.value);redrawPanel(true)}
   if(el.dataset.field&&el.type==='number'){
     el.value=clamp(Number(el.value),+el.min,+el.max)
     el.dispatchEvent(new Event('input',{bubbles:true}))
   }
+}
+$('#gunSearch').oninput=e=>{
+  const query=e.target.value.trim()
+  const family=$('.families .on').dataset.family
+  $('.families').hidden=!!query
+  $('.guns').innerHTML=gunChoices(s,family,query)
+  $('#content').scrollTop=0
+}
+$('#gunSearch').onkeydown=e=>{
+  if(!e.isComposing&&e.key==='Enter'&&document.querySelectorAll('.guns button').length===1)$('.guns button').click()
 }
 panel.oninput=e=>{
   const el=e.target,key=el.dataset.field
@@ -384,33 +495,41 @@ document.onpointerlockchange=()=>{
 }
 document.onpointerlockerror=()=>{if(!active&&!panel.open)play(true)}
 window.addEventListener('blur',()=>{if(active)pause()})
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&active)pause()})
 canvas.oncontextmenu=e=>e.preventDefault()
 canvas.onwheel=e=>{
   if(active&&s.ads){e.preventDefault();scopeBy(Math.sign(e.deltaY))}
 }
 canvas.onmousedown=e=>{
   if(!active||touch)return
-  if(e.button===2){s.ads=!s.ads&&s.end<=s.t;return}
+  if(e.button===2){s.ads=(p.holdAds||!s.ads)&&s.end<=s.t;return}
   if(e.button===0)s.pull()
 }
-window.addEventListener('mouseup',e=>{if(e.button===0)s.trigger=false})
+window.addEventListener('mouseup',e=>{
+  if(e.button===0)s.trigger=false
+  if(e.button===2&&p.holdAds)s.ads=false
+})
 document.addEventListener('mousemove',e=>{
   if(!active||touch||(!free&&document.pointerLockElement!==canvas))return
+  const now=performance.now()
+  if(now-last>=6)advance(now)
+  if(!active)return
   const v=gain(lerp(p.sens,p.scoped[s.kit.scope],s.aim),currentFov())*degree*p.mouseScale
   s.aimBy(e.movementX*v,e.movementY*v*p.vertical)
 })
 document.addEventListener('keydown',e=>{
   if(panel.open||$('#listening'))return
   if(e.code==='Tab'){e.preventDefault();openPage('gun');return}
+  if(e.code==='Enter'&&!active&&!e.repeat&&e.target===document.body){e.preventDefault();start();return}
   if(!active||e.repeat)return
   if(/^Digit[1-7]$/.test(e.code)){
     const slot=Number(e.code.slice(-1))-1
     if(e.shiftKey&&slot<3){
-      if(useSlot(p,slot)){setup(true);notify('配装 '+('ABC'[slot])+' · '+s.w.name)}
-      else notify(p.saved[slot]?'道具枪仅用于人形靶':'先在配装面板保存方案')
+      if(useSlot(p,slot)){setup(true,!s.limit,s.circuit);notify('配装 '+('ABC'[slot])+' · '+s.w.name)}
+      else notify(p.saved[slot]?'道具枪仅用于固定靶和移动靶':'先在配装面板保存方案')
       return
     }
-    if(slot!==p.gun){p.gun=slot;setup(true);notify(s.w.name+' · 新一轮')}
+    if(slot!==p.gun){p.gun=slot;setup(true,!s.limit,s.circuit);notify(s.w.name+' · 新一轮')}
     return
   }
   keysDown.add(e.code)
@@ -424,25 +543,38 @@ document.addEventListener('keydown',e=>{
       notify('归零 '+p.zero+' 米');save();break
     case 'KeyB':switchFire();break
     case 'KeyF':view();break
-    case 'KeyQ':view(-1);break
-    case 'KeyE':view(1);break
-    case 'KeyT':setup();notify('已开始新一轮');break
-    case 'Home':s.centre();break
+    case 'KeyQ':case 'KeyE':if(p.third)view(e.code==='KeyQ'?-1:1);break
+    case 'KeyT':setup(false,false,s.circuit);notify('已开始新一轮');break
+    case 'Home':returnHome();break
     case 'Escape':pause();break
     case 'Minus':distance(-1);break
     case 'Equal':distance(1);break
   }
 })
 document.addEventListener('keyup',e=>keysDown.delete(e.code))
-let finger=null
-canvas.onpointerdown=e=>{if(touch&&active)finger=e}
-canvas.onpointermove=e=>{
-  if(!touch||!active||finger?.pointerId!==e.pointerId)return
-  const speed=currentFov()*degree/canvas.clientWidth
-  s.aimBy((e.clientX-finger.clientX)*speed,(e.clientY-finger.clientY)*speed*p.vertical)
-  finger=e
+function returnHome(){
+  s.centre();viewDepth=s.d
 }
-canvas.onpointerup=canvas.onpointercancel=()=>{finger=null}
+$('#home').onclick=returnHome
+$('#tv').onclick=()=>scopeBy(1)
+// 瞄准手指与开火手指可同时按住，松开任意一个不会中断另一个。
+const fingers=new Map()
+function beginLook(e){
+  if(!touch||!active)return
+  e.currentTarget.setPointerCapture(e.pointerId)
+  fingers.set(e.pointerId,e)
+}
+function dragLook(e){
+  const prev=fingers.get(e.pointerId)
+  if(!prev||!active)return
+  fingers.set(e.pointerId,e)
+  if(e.currentTarget!==canvas&&fingers.size>1)return
+  const speed=currentFov()*degree*p.touchScale/canvas.clientWidth
+  s.aimBy((e.clientX-prev.clientX)*speed,(e.clientY-prev.clientY)*speed*p.vertical)
+}
+canvas.onpointerdown=beginLook
+canvas.onpointermove=dragLook
+canvas.onlostpointercapture=e=>fingers.delete(e.pointerId)
 const pad=$('#stick')
 function padMove(e){
   if(!pad.hasPointerCapture(e.pointerId))return
@@ -461,12 +593,14 @@ $('#ta').onclick=()=>{s.ads=!s.ads&&!s.end}
 $('#tr').onclick=()=>s.reload()
 $('#tc').onclick=()=>{s.stance('crouch');hud()}
 $('#tz').onclick=()=>{s.stance('prone');hud()}
-$('#tf').onpointerdown=e=>{e.target.setPointerCapture(e.pointerId);finger=e;s.pull()}
-$('#tf').onpointermove=canvas.onpointermove
-$('#tf').onpointerup=$('#tf').onpointercancel=()=>{s.trigger=false;finger=null}
+$('#tf').onpointerdown=e=>{beginLook(e);s.pull()}
+$('#tf').onpointermove=dragLook
+$('#tf').onlostpointercapture=e=>{s.trigger=false;fingers.delete(e.pointerId)}
 window.addEventListener('resize',resize)
 resize()
-setup(true)
+const initial=exercises.findIndex(e=>e.id===drill)
+if(drill==='warmup'||initial>=0)beginExercise(initial<0?'course':initial)
+else setup(true)
 T.DefaultLoadingManager.onLoad=()=>{dirty=true;$('#load').style.display='none';renderer.shadowMap.needsUpdate=true}
 setTimeout(()=>{$('#load').style.display='none'},5000)
 requestAnimationFrame(frame)

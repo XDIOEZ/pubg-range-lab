@@ -34,9 +34,9 @@ function marker(parts,x,y,zone,yaw,flip){
   return {x:px,y:py}
 }
 
-function drawCard(ctx,stance,title,w,shots){
+function drawCard(ctx,stance,title,w,shots,selected){
   const parts=silhouette(stance)
-  const hits=shots.filter(s=>s.zone).length
+  const hits=shots.filter(s=>s.pellets?s.pellets.some(p=>p.stance===stance&&p.zone):s.zone).length
   ctx.fillStyle='#0d171e';ctx.fillRect(0,0,w,480)
   ctx.fillStyle='#182832';ctx.fillRect(0,0,w,68)
   ctx.textBaseline='middle';ctx.textAlign='left'
@@ -80,28 +80,36 @@ function drawCard(ctx,stance,title,w,shots){
   const dots=[]
   for(const shot of shots){
     for(const p of shot.pellets?.length?shot.pellets:[shot]){
-      if(p.index===-1||!Number.isFinite(p.dx)||!Number.isFinite(p.dy))continue
+      if(p.index===-1||!Number.isFinite(p.dx)||!Number.isFinite(p.dy)||(p.stance??shot.stance??'stand')!==stance)continue
       const yaw=p.yaw??shot.yaw??Math.PI
       const flip=stance==='prone'&&Math.sin(yaw)<0?-1:1
       const {x,y}=marker(parts,p.dx,-p.dy,p.zone,yaw,flip)
       dots.push({x:clamp(cx+x*scale,13,w-13),y:clamp(cy+y*scale,81,430),
-        r:shot.pellets?.length?5.7:8.5,layer:p.zone==='head'?2:p.zone?1:0})
+        recent:shot===selected,r:shot.pellets?.length?5.7:8.5,layer:p.zone==='head'?2:p.zone?1:0})
     }
   }
   ctx.strokeStyle='#07121a'
-  for(const {x,y,r,layer} of dots.sort((a,b)=>a.layer-b.layer)){
+  for(const {x,y,r,layer,recent} of dots.sort((a,b)=>Number(a.recent)-Number(b.recent)||a.layer-b.layer)){
+    ctx.globalAlpha=selected&&!recent?.39:1
     ctx.fillStyle=['#b9c4cd','#ffc242','#ff5845'][layer]
     ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();ctx.stroke()
+    if(recent){
+      ctx.save();ctx.strokeStyle='#ffffff';ctx.lineWidth=3
+      ctx.beginPath();ctx.arc(x,y,r+4,0,Math.PI*2);ctx.stroke()
+      ctx.restore()
+    }
   }
+  ctx.globalAlpha=1
   return title+'命中 '+hits+' / '+shots.length
 }
 
-export function plotHumans(canvas,log){
+export function plotHumans(canvas,log,highlight=false){
   const ctx=canvas.getContext('2d')
   ctx.save()
   ctx.scale(canvas.width/960,canvas.height/480)
   const labels=cards.map(([stance,title,w])=>{
-    const label=drawCard(ctx,stance,title,w,log.filter(s=>s.index!==-1&&(s.stance??'stand')===stance))
+    const shots=log.filter(s=>s.pellets?s.pellets.some(p=>p.stance===stance):s.index!==-1&&(s.stance??'stand')===stance)
+    const label=drawCard(ctx,stance,title,w,shots,highlight?log.at(-1):null)
     ctx.translate(w,0)
     return label
   })

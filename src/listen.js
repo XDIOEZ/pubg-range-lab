@@ -6,25 +6,39 @@ const rounds=10
 
 export class ListeningDrill {
   results=[]
+  mistakes=[]
   totalError=0
   totalTime=0
-  get done(){return this.results.length===rounds}
+  get done(){return this.results.length===this.count}
   get correct(){return this.results.filter(Boolean).length}
-  constructor(){this.next()}
+  constructor(mode='all',cards=[]){
+    this.mode=mode
+    // 错题仅保留声源条件，打乱次序后在本次弹窗中重听。
+    this.cards=[...cards]
+    for(let i=this.cards.length-1;i>0;i--){
+      const n=Math.floor(Math.random()*(i+1))
+      const card=this.cards[n];this.cards[n]=this.cards[i];this.cards[i]=card
+    }
+    this.count=this.cards.length||rounds
+    this.next()
+  }
+  allowed(i){return this.mode!=='axis'||i===0||i===4}
   next(){
     if(this.done)return
-    this.direction=Math.floor(Math.random()*8)
-    this.far=Math.random()<.5
-    this.steps=Math.random()<.5
+    const card=this.cards[this.results.length]
+    this.direction=card?.direction??(this.mode==='axis'?Math.floor(Math.random()*2)*4:Math.floor(Math.random()*8))
+    this.far=card?.far??Math.random()<.5
+    this.steps=card?.steps??Math.random()<.5
     this.played=false
     this.choice=-1
   }
-  start(now=performance.now()){
+  start(now=performance.now(),steps=this.steps){
     if(!this.played)this.started=now
+    if(this.choice===-1)this.heardSteps=steps
     this.played=true
   }
   answer(dir,now=performance.now()){
-    if(!this.played||this.choice!==-1)return
+    if(!this.played||this.choice!==-1||!this.allowed(dir))return
     this.choice=dir
     const diff=Math.abs(dir-this.direction)
     this.error=Math.min(diff,8-diff)*45
@@ -32,6 +46,7 @@ export class ListeningDrill {
     this.totalError+=this.error
     this.totalTime+=this.seconds
     this.results.push(dir===this.direction)
+    if(dir!==this.direction)this.mistakes.push({direction:this.direction,far:this.far,steps:this.heardSteps})
   }
 }
 
@@ -57,6 +72,10 @@ export function openListening(p){
         <button class="ear-play">${headphones}<span></span></button>
       </div>
       <div class="ear-controls">
+        <div class="ear-types ear-modes" role="group" aria-label="听声专项">
+          <button data-drill="all">八向综合</button><button data-drill="axis">前后专项</button>
+          <button data-drill="retry" title="完成一轮后重练错题">错题重练</button>
+        </div>
         <div class="ear-types">${['混合','脚步','枪声'].map((s,i)=>'<button data-kind="'+i+'">'+s+'</button>').join('')}</div>
         <label>试听音量<input type="range" min="0" max="100" value="${p.sound?p.volume:0}"><output></output></label>
         <div class="ear-message" role="status"><b></b><p></p><small></small></div>
@@ -70,22 +89,31 @@ export function openListening(p){
   const volume=find('input'),action=find('.accent'),play=find('.ear-play')
   const title=find('.ear-message b'),hint=find('.ear-message p'),mean=find('.ear-message small')
   let d=new ListeningDrill(),kind=0,cue
-  const steps=()=>kind===0?d.steps:kind===1
+  const steps=()=>d.choice!==-1?d.heardSteps:d.mode==='retry'||kind===0?d.steps:kind===1
   function render(){
     const answered=d.choice!==-1
     const wasRight=d.choice===d.direction
     const muted=!volume.valueAsNumber
-    const number=Math.min(rounds,d.results.length+Number(!answered))
-    find('.ear-score span').textContent='第 '+number+' / '+rounds+' 题'
+    const number=Math.min(d.count,d.results.length+Number(!answered))
+    find('.ear-score span').textContent='第 '+number+' / '+d.count+' 题'
     find('.ear-score strong').textContent='答对 '+d.correct+' 题'
     dialog.querySelectorAll('.ear-score i').forEach((b,i)=>{
+      b.hidden=i>=d.count
       b.className=i<d.results.length?d.results[i]?'correct':'wrong':i===d.results.length?'current':''
     })
-    dialog.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.kind===kind))
+    dialog.querySelectorAll('[data-drill]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.drill===d.mode))
+    const retry=find('[data-drill=retry]')
+    retry.disabled=!d.done||!d.mistakes.length
+    retry.textContent=!retry.disabled?'重练 '+d.mistakes.length+' 题':'错题重练'
+    dialog.querySelectorAll('[data-kind]').forEach(b=>{
+      b.disabled=d.mode==='retry'
+      b.setAttribute('aria-pressed',!b.disabled&&+b.dataset.kind===kind)
+    })
     find('output').textContent=volume.value+'%'
     find('.ear-play span').textContent=muted?'开声':d.played?'重听':'播放'
-    action.textContent=answered?(d.done?'再来一轮':'下一题'):muted?'开声试听':d.played?'再听一次':'播放声音'
+    action.textContent=answered?(d.done?d.mode==='retry'?'返回综合':'再来一轮':'下一题'):muted?'开声试听':d.played?'再听一次':'播放声音'
     ways.forEach((b,i)=>{
+      b.hidden=!d.allowed(i)
       b.setAttribute('aria-disabled',!d.played||answered)
       b.classList.toggle('correct',answered&&i===d.direction)
       b.classList.toggle('wrong',d.choice===i&&!wasRight)
@@ -96,13 +124,13 @@ export function openListening(p){
     if(answered) {
       title.textContent=(wasRight?'答对了':'答案是')+' · '+labels[d.direction]
       hint.textContent=(d.far?'远处':'近处')+(steps()?'脚步声':'枪声')+' · 误差 '+d.error+'° · '+d.seconds.toFixed(2)+' 秒'
-      if(d.done)title.textContent+=' · 正确率 '+10*d.correct+'%'
+      if(d.done)title.textContent+=' · 正确率 '+Math.round(100*d.correct/d.count)+'%'
     }else if(muted){
       title.textContent='试听已静音'
       hint.textContent='点开声试听，仅本次生效。'
     }else{
       title.textContent=d.played?'声音来自哪个方向？':'先听一段声音'
-      hint.textContent=d.played?'点击方位或按对应字母作答。':'每轮 10 题，声音有远有近。'
+      hint.textContent=d.mode==='retry'?'按原声源重练，次序已打乱。':d.mode==='axis'?'只选正前（W）或正后（X）。':d.played?'点击方位或按对应字母作答。':'每轮 10 题，声音有远有近。'
     }
   }
   function listen(){
@@ -110,33 +138,39 @@ export function openListening(p){
     cue?.stop()
     try{
       cue=spatialCue(d.direction,d.far,steps(),volume.valueAsNumber)
-      d.start()
+      d.start(performance.now(),steps())
       render()
     }catch{
       title.textContent='无法播放声音'
       hint.textContent='请检查浏览器的声音权限。'
     }
   }
-  function restart(){
+  function restart(mode=d.mode,cards=d.cards){
     cue?.stop()
-    d=new ListeningDrill()
+    d=new ListeningDrill(mode,cards)
     render()
+    play.focus({preventScroll:true})
   }
   function advance(){
-    if(d.done)d=new ListeningDrill()
+    if(d.done)d=new ListeningDrill(d.mode==='retry'?'all':d.mode)
     else if(d.choice!==-1)d.next()
     listen()
   }
   ways.forEach((b,i)=>b.onclick=()=>{d.answer(i);render()})
+  dialog.querySelectorAll('[data-drill]').forEach(b=>b.onclick=()=>{
+    const mode=b.dataset.drill
+    if(mode==='retry')restart(mode,d.mistakes)
+    else if(mode!==d.mode)restart(mode,[])
+  })
   dialog.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>{
     kind=+b.dataset.kind
-    if(d.played&&volume.valueAsNumber)listen()
+    if(d.played&&d.choice===-1&&volume.valueAsNumber)listen()
     else render()
   })
   volume.oninput=()=>{cue?.setVolume(volume.valueAsNumber);render()}
   play.onclick=listen
   action.onclick=advance
-  find('.ear-reset').onclick=restart
+  find('.ear-reset').onclick=()=>restart()
   find('.ear-close').onclick=()=>dialog.close()
   dialog.onkeydown=e=>{
     // 让 Tab 保留对话框内的焦点导航，不触发靶场快捷键。

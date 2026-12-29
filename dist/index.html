@@ -6,9 +6,11 @@
 <meta name="description" content="支持第一和第三人称、听声辨位、移动目标和掩体对战的原创训练场。可更换配装、校准枪感并复盘成绩。">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Ccircle cx='24' cy='24' r='19' fill='%23151a20' stroke='%23ffbd34' stroke-width='6'/%3E%3Ccircle cx='24' cy='24' r='6' fill='%23ffbd34'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="style.css?v=3">
-<link rel="stylesheet" href="listen.css">
-<link rel="stylesheet" href="optic.css">
+<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="listen.css?v=4">
+<link rel="stylesheet" href="optic.css?v=4">
+<link rel="stylesheet" href="training.css?v=4">
+<link rel="stylesheet" href="battle.css?v=4">
 </head>
 <body>
 <div id="app">
@@ -21,6 +23,7 @@
     <button data-open="data" title="数据来源" aria-label="数据来源"><i data-icon="db"></i><span>数据来源</span></button>
     <button id="sound" title="关闭音效"></button>
     <button data-open="input" title="灵敏度与设置" aria-label="灵敏度与设置"><i data-icon="settings"></i></button>
+    <button id="pause" hidden>暂停</button>
     <button id="full" title="全屏" aria-label="全屏"><i data-icon="full"></i></button>
   </section>
 </header>
@@ -52,6 +55,7 @@
   <div class="combatInfo"><strong id="battleStats"></strong><div><i id="hpFill"></i></div><span id="coverState"></span></div>
 </div>
 <div id="danger" hidden></div>
+<div id="guide" hidden aria-hidden="true"><i></i></div>
 <div id="scope"><div id="reticle"></div></div>
 <div id="sight"><b></b><b></b><b></b><b></b></div>
 <div id="zeroHud"></div>
@@ -72,18 +76,20 @@
 </div>
 <div id="startWrap">
   <button id="start" class="accent"><i data-icon="play"></i><span>开始训练</span></button>
+  <button id="plans" data-open="plans"><i data-icon="plans"></i>专项训练</button>
 </div>
 <div id="keys"></div>
 <div id="touch">
+ <button id="home" title="返回起点">回位</button>
  <div id="stick" aria-label="移动方向"><i></i></div>
- <div class="commands"><div><button id="tc">蹲</button><button id="tz">趴</button><button id="tb">模式</button></div><div><button id="tr">换弹</button><button id="ta">开镜</button><button id="tf">开火</button></div></div>
+ <div class="commands"><div><button id="tc">蹲</button><button id="tz">趴</button><button id="tb">模式</button><button id="tv">切镜</button></div><div><button id="tr">换弹</button><button id="ta">开镜</button><button id="tf">开火</button></div></div>
 </div>
 <dialog id="panel">
- <div class="dialogTitle"><h2 id="heading"></h2><button id="close" aria-label="关闭"><i data-icon="close"></i></button></div>
+ <div class="dialogTitle"><h2 id="heading" tabindex="-1" autofocus></h2><input type="search" id="gunSearch" autocomplete="off" placeholder="搜枪名或口径" title="可搜索枪名、常用俗称或口径" aria-label="搜索枪械"><button id="close" aria-label="关闭"><i data-icon="close"></i></button></div>
  <div id="content"></div>
- <div class="dialogFoot"><button id="returnGun" data-open="gun" hidden>返回配装</button><span id="foot"></span><button class="accent" id="done">完成</button></div>
+ <div class="dialogFoot"><button id="returnGun" data-open="gun" hidden>返回配装</button><button id="leaveExercise" class="textAction" hidden>结束专项</button><span id="foot"></span><button class="accent" id="done">完成</button></div>
 </dialog>
 <div id="load"><div><b>山谷靶场</b><p>正在布置靶位…</p></div></div>
 </div>
-<script defer src="range.js?v=3"></script>
+<script defer src="range.js?v=4"></script>
 </body></html>
