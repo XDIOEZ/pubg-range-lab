@@ -3,6 +3,6 @@ import {readFileSync,writeFileSync} from 'node:fs'
 const read=name=>readFileSync('dist/'+name,'utf8')
 const js=read('range.js').replace(/(rock_ground_02|concrete|sky)\.jpg/g, name=>'data:image/jpeg;base64,'+readFileSync('dist/'+name,'base64'))
 const html=read('index.html')
-  .replace('<link rel="stylesheet" href="style.css">',()=>'<style>'+read('style.css')+'</style>')
-  .replace('<script defer src="range.js"></script>',()=>'<script>/*'+read('three-license.txt')+'*/\n'+js+'<\/script>')
+  .replace(/<link rel="stylesheet" href="([\w.]+)(?:\?v=\d+)?">/g,(_,file)=>'<style>'+read(file)+'</style>')
+  .replace(/<script defer src="range.js(?:\?v=\d+)?"><\/script>/,()=>'<script>/*'+read('three-license.txt')+'*/\n'+js+'<\/script>')
 writeFileSync(process.argv[2]||'../ValleyRange.html',html)

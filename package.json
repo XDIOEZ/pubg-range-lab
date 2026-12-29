@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "esbuild src/game.js --bundle --minify --target=es2020 --outfile=dist/range.js",
-    "test": "node --test test/range.test.js"
+    "test": "node --test"
   },
   "dependencies": { "three": "0.180.0" },
   "devDependencies": { "esbuild": "0.25.12" }

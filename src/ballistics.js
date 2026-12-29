@@ -1,3 +1,6 @@
+import {extraWeapons,weaponMeta} from './catalog.js'
+import {utilityWeapons} from './utility.js'
+
 // 端游大逃杀模式，基础数据见 PUBG Planet（27400265），时间表见 pubg.gs，掉伤、换弹和配件见 Almanac。
 export const weapons = [
   { name:'M416', slug:'m416', ammo:'5.56', damage:40, interval:85.7, speed:880, mag:30, reload:[2.7,3.3],
@@ -15,16 +18,19 @@ export const weapons = [
   { name:'Kar98k', slug:'kar98k', ammo:'7.62', damage:79, interval:1550, speed:760, mag:5, reload:[4,4],
     flight:[65,133,274,425], kick:[15,7,.4,.1,1,5.5,15], rise:2.5, type:'SR', noGrip:true }
 ]
+for(const w of weapons)Object.assign(w,weaponMeta[w.slug])
+weapons.push(...extraWeapons,...utilityWeapons)
 export const distances=[10,15,25,50,75,100,150,200,300]
 export const scopes=['红点','2 倍镜','3 倍镜','4 倍镜','6 倍镜','8 倍镜']
 export const fovs=[70,40,80/3,19,80/6,10]
 export const grips=[['无握把',1,1],['垂直握把',.85,1],['半截握把',.92,.84],['倾斜握把',.88,.94],['拇指握把',.90,1]]
 export const muzzles=[['无枪口',1,1],['补偿器',.85,.9],['消焰器',.9,.9],['制退器',.9,.92]]
 export const mags=['普通','扩容','快速扩容','快速']
-export const modes=['固定靶','移动靶','切换靶']
+export const modes=['固定靶','移动靶','切换靶','实战训练']
+export const motionNames=['匀速折返','急停变向','短距摆身']
 export const rpm=w=>Math.round(60000/w.interval)
-export const capacity=(w,mag)=>w.mag+(w.type==='SR'?0:[0,12,10,0][mag])
-export const loadTime=(w,mag,empty)=>w.reload[Number(empty)]/(w.type==='SR'?1:[1,1,1.15,1.6][mag])
+export const capacity=(w,mag)=>w.magCaps?.[mag]??w.mag
+export const loadTime=(w,mag,empty)=>w.reload[Number(empty)]/(w.magSpeeds?.[mag]||1)
 export const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v))
 export const lerp=(a,b,t)=>a+(b-a)*t
 export const degree=Math.PI/180
@@ -33,7 +39,7 @@ export const cm360=(sens,fov,dpi)=>914.4/(dpi*gain(sens,fov))
 
 export function modifiers(w,kit) {
   let [,v,h]=muzzles[kit.muzzle]
-  if(kit.muzzle===1 && w.type){ v=.8; h=w.type==='SR'?.8:.9 }
+  if(kit.muzzle===1&&w.comp)[v,h]=w.comp
   if(!w.noGrip){v*=grips[kit.grip][1]; h*=grips[kit.grip][2]}
   if(w.stock&&kit.stock){v*=.9;h*=.9}
   return [v,h]
@@ -46,17 +52,28 @@ export function travel(w,d) {
   return (d<=200?lerp(b,c,(d-100)/100):lerp(c,e,(d-200)/100))/1000
 }
 export function drop(w,d,zero=100) {
-  return 4.9*(travel(w,d)**2-(zero?travel(w,zero)**2*d/zero:0))
+  if(w.simulatedSpeed)return 0
+  return 4.9*(w.dropScale??1)*(travel(w,d)**2-(zero?travel(w,zero)**2*d/zero:0))
 }
-export const zoneName={head:'头部',neck:'颈部',upper:'上胸',body:'中胸',abdomen:'腹部',pelvis:'腰部'}
+export const zoneName={head:'头部',neck:'颈部',upper:'上胸',body:'中胸',abdomen:'腹部',pelvis:'腰部',leg:'腿部'}
+export function sample(points,x) {
+  if(!points?.length)return 1
+  if(x<=points[0][0])return points[0][1]
+  for(let i=1;i<points.length;i++){
+    const [t,b]=points[i]
+    if(x<=t){
+      const [from,a]=points[i-1]
+      return lerp(a,b,(x-from)/(t-from))
+    }
+  }
+  return points.at(-1)[1]
+}
 export function damage(w,d,zone,armor) {
-  const [from,to,min]=w.type==='SR'?[100,500,.95]:w.type==='DMR'?[90,400,.79]:
-    w.ammo==='5.56'?[60,450,.75]:[50,300,.75]
-  const factor=lerp(1,min,clamp((d-from)/(to-from),0,1))
+  if(d>(w.maxRange||Infinity)||w.utility)return 0
   const neck=zone==='neck',head=zone==='head'||neck
-  const typeFactor=head?(w.type==='SR'?2.5:2.35):w.type==='SR'?1.3:w.type==='DMR'?1.05:1
-  const bone=neck?.75:zone==='upper'?1.1:zone==='abdomen'?.95:1
-  return w.damage*factor*typeFactor*bone*[1,.7,.6,.45][armor]
+  const typeFactor=head?w.body.head:zone==='pelvis'?w.body.pelvis:zone==='leg'?(w.body.leg??.9):w.body.torso
+  const bone=neck?.75:zone==='upper'?1.1:zone==='abdomen'?.95:zone==='leg'?.55:1
+  return w.damage*sample(w.falloff,d)*typeFactor*bone*(zone==='leg'?1:[1,.7,.6,.45][armor])
 }
 // 靶面的轮廓和命中区域共用同一组米制坐标。原点是胸靶中心。
 export const plate=[[-.205,-.55],[.205,-.55],[.255,.135],[.18,.22],[.102,.24],[.102,.456],[.063,.495],[-.063,.495],[-.102,.456],[-.102,.24],[-.18,.22],[-.255,.135]]
@@ -70,33 +87,63 @@ export function zoneAt(x,y){
 }
 export const centreY=1.36
 export const laneStep=d=>clamp(d*.29,2.65,3.45)
-export function laneX(i,mode,d,t,speed) {
-  if(mode===1) {
-    const edge=Math.min(7,d*.48)
-    return edge*2/Math.PI*Math.asin(Math.sin(t*speed*Math.PI/(edge*2)))
+// 固定种子生成急停路线。用绝对时间采样，显示、跟枪和在途子弹可独立查询同一位置。
+function makeRoute(){
+  let seed=49300,from=0,start=0
+  const random=()=> (seed=seed*16807%2147483647)/2147483647
+  const legs=[]
+  for(let i=0;i<96;i++){
+    let to=random()*2-1
+    if(Math.abs(to-from)<.25)to=from>0?-.25:.25
+    if(i===95)to=0
+    const move=Math.abs(to-from)/(.62+.38*random())/.9
+    const end=start+move+.04+.12*random()
+    legs.push({start,end,move,from,to})
+    start=end;from=to
   }
-  return i*laneStep(d)
+  return {legs,period:start}
+}
+const route=makeRoute()
+export function laneX(i,mode,d,t,speed,motion=0) {
+  if(mode!==1)return i*laneStep(d)
+  const edge=Math.min(7,d*.48)
+  const distance=t*speed
+  if(motion===2)return 1.1*Math.sin(distance/1.1)
+  if(motion===1){
+    const phase=distance/edge%route.period
+    const leg=route.legs.find(l=>phase<l.end)
+    if(phase>=leg.start+leg.move)return edge*leg.to
+    // 前后各用 10% 时间加减速，中段保持匀速，停稳后再换向。
+    const u=(phase-leg.start)/leg.move
+    const path=u<.1?5*u*u:u>.9?.9-5*(1-u)**2:u-.05
+    return edge*lerp(leg.from,leg.to,path/.9)
+  }
+  return edge*2/Math.PI*Math.asin(Math.sin(distance*Math.PI/(edge*2)))
 }
 export function shot(w,d,x,y,yaw,pitch,zero,now) {
   const distance=d/Math.max(.1,Math.cos(yaw))
   return { x:x+Math.tan(yaw)*d, y:y+Math.tan(pitch)*distance-drop(w,distance,zero)-centreY,
     d:distance, at:now+travel(w,distance) }
 }
-export function impact(b,lanes,mode,d,speed) {
+export function impact(b,lanes,mode,d,speed,motion) {
   let dx=Infinity, index=0
   for(const i of lanes){
-    const delta=b.x-laneX(i,mode,d,b.at,speed)
+    const delta=b.x-laneX(i,mode,d,b.at,speed,motion)
     if(Math.abs(delta)<Math.abs(dx)){dx=delta;index=i}
   }
   return {dx,dy:b.y,index,zone:zoneAt(dx,b.y)}
 }
-// 原始字段无法还原引擎逐发角度。rise、扩散和回正混合为靶场估计，可用回坐倍率校准。
-export function recoil(w,kit,crouch,burst,drift,scale,random=Math.random) {
+// 原始速度不是角度。分枪曲线决定相对走势，首发、连发和左右偏移分别允许实测校准。
+export function recoil(w,kit,crouch,burst,drift,scale,random=Math.random,tune={}) {
   const [v,h]=modifiers(w,kit)
   const [,hs,min,bias,pose]=w.kick
-  const k=scale*(crouch?pose:1)*degree
-  if(burst%(w.type?1:2)===0)drift=(random()*2-1+bias)
-  const dy=w.rise*k*v*(.9+.2*random())*(burst===0?1.55:Math.min(1.17,.94+burst*.014))
-  const dx=k*h*(hs/12)*(drift*.38+(random()-.5)*.46)*(min+random()*(1-min))*(w.ammo==='7.62'?1.27:1)
+  const spec=w.recoil||{},jitter=spec.variation??.1
+  const k=scale*(crouch?pose:spec.stand??1)*degree
+  if(burst%Math.max(1,spec.switch??2)===0)drift=random()*2-1+bias
+  const climb=1+Math.min(.2,(spec.climb??.7)*burst*.018)
+  const vertical=burst?climb*(tune.vertical??1):1.55*(tune.first??1)
+  const dy=w.rise*k*v*(1+(2*random()-1)*jitter)*vertical
+  const curve=w.horizontal?.length?sample(w.horizontal,burst):.18*(hs/12)
+  const dx=k*h*curve*(drift*1.08+(random()-.5)*1.28)*(min+random()*(1-min))*(tune.horizontal??1)
   return {dx,dy,drift}
 }

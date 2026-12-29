@@ -68,8 +68,9 @@ export class Targets{
     }
   }
   reset(){
-    for(const {marks,root} of this.boards.values()){
-      marks.forEach(h=>root.remove(h));marks.length=0
+    for(const b of this.boards.values()){
+      b.marks.forEach(h=>b.root.remove(h));b.marks.length=0
+      b.flash=0
     }
   }
   mark(hit,t) {
@@ -81,12 +82,12 @@ export class Targets{
     }
     if(hit.zone)o.flash=t+.13
   }
-  update(indices,mode,d,t,speed){
+  update(indices,mode,d,t,speed,motion){
     for(const [i,b] of this.boards){
       b.root.visible=indices.includes(i)
       for(const o of b.casters)o.castShadow=mode!==1
       if(!b.root.visible)continue
-      b.root.position.set(laneX(i,mode,d,t,speed),0,-d-.06)
+      b.root.position.set(laneX(i,mode,d,t,speed,motion),0,-d-.06)
       b.active.visible=mode===2||t<b.flash
       b.active.material.color.setHex(t<b.flash?0x83ff75:0xff6c19)
     }

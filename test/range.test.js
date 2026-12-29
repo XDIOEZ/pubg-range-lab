@@ -6,7 +6,7 @@ const make=(setup={},events)=>new Session({...structuredClone(defaults),...setup
 const close=(a,b,tolerance=1e-7)=>assert.ok(Math.abs(a-b)<tolerance,a+' ≠ '+b)
 
 test('PC 27400265 版本快照',()=>{
-  assert.deepEqual(weapons.map(w=>[w.damage,rpm(w),w.speed,w.mag]),[
+  assert.deepEqual(weapons.slice(0,7).map(w=>[w.damage,rpm(w),w.speed,w.mag]),[
     [40,700,880,30],[44,700,715,30],[40,720,890,30],[48,600,715,30],[43,680,720,30],[42,330,990,20],[79,39,760,5]])
 })
 test('帧率变化不影响枪械发射间隔',()=>{

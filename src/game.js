@@ -1,16 +1,22 @@
 import * as T from 'three'
 import {Session,defaults} from './session.js'
-import {scopes,distances,gain,degree,lerp,clamp,fovs,zoneName} from './ballistics.js'
-import {icons,icon,$,showPanel,updateCm} from './ui.js'
+import {motionNames,distances,gain,degree,lerp,clamp,zoneName} from './ballistics.js'
+import {icons,icon,$,showPanel,updateCm,drawPattern} from './ui.js'
+import {ThirdPerson} from './thirdperson.js'
+import {Arena} from './arena.js'
+import {restore,ammoLabel,opticName,zoomFov,kitFor,slotKit,useSlot,modeNames,presetFor,presetNames} from './arsenal.js'
+import {equipment} from './equipment.js'
+import {openListening} from './listen.js'
+import {UtilityFx} from './utilityFx.js'
 import {landscape} from './valley.js'
 import {Targets} from './targets.js'
 import {Viewmodel} from './viewmodel.js'
-import {audioOn,sound} from './audio.js'
+import {audioOn,sound,enemyShot} from './audio.js'
 
 const app=$('#app'),canvas=$('#scene'),panel=$('#panel')
 const storageKey='valley.range.v1'
 const p=structuredClone(defaults)
-try { Object.assign(p,JSON.parse(localStorage.getItem(storageKey))) } catch {}
+try { restore(p,JSON.parse(localStorage.getItem(storageKey))) } catch {}
 function save(){try{localStorage.setItem(storageKey,JSON.stringify(p))}catch{}}
 // 枪模独立渲染，主相机保留远靶各图层的深度精度。
 const scene=new T.Scene(),camera=new T.PerspectiveCamera(60,1,1,1290)
@@ -28,6 +34,7 @@ renderer.shadowMap.autoUpdate=false
 renderer.shadowMap.needsUpdate=true
 landscape(scene)
 const targets=new Targets(scene),model=new Viewmodel(),s=new Session(p,event)
+const third=new ThirdPerson(scene),arena=new Arena(scene),fx=new UtilityFx(scene)
 const touch=matchMedia('(pointer:coarse)').matches
 let active=false,free=false,opened='',feedbackEnd=0,last=performance.now(),dirty=true
 let lastAspect=1,noticeUntil=0,left=false,right=false
@@ -38,10 +45,34 @@ if(touch){app.classList.add('touch');pauseButton.hidden=false;pauseButton.style.
 pauseButton.onclick=pause
 icons()
 function event(kind,r) {
+  if(kind==='finish'){
+    if(s.limit){
+      // 仅对比训练条件相同的两轮，保留上一轮的配置与结果。
+      const id=[s.limit,p.motion,s.d,p.speed,p.armor,p.zero].join('/')
+      const a=s.stats
+      const now={id,name:s.w.name+' · '+opticName(s.w,s.kit.scope),hits:a.hits,track:Math.round(100*a.tracked/s.limit)}
+      const prev=p.lastRun
+      if(prev?.id===id){
+        const signed=n=>n>0?'+'+n:String(n)
+        a.compare='对比上一轮（'+prev.name+'） · 命中数 '+signed(now.hits-prev.hits)+' · 跟枪覆盖率变化 '+signed(now.track-prev.track)+' 个百分点'
+      }
+      p.lastRun=now;save()
+    }
+    pause();openPage('review');return
+  }
+  if(kind==='enemy'){
+    enemyShot(clamp((r.x-s.x)/5,-1,1))
+    return
+  }
+  if(kind==='wave'){notify('第 2 波 · 新对手入场');return}
   sound(kind,s.w,r)
   if(kind==='impact'){
-    targets.mark(r,s.t)
-    if(r.zone){
+    if(r.beyond)notify('超过该武器模拟射程')
+    else if(r.blocked)notify('掩体挡住了这次射击')
+    else if(r.point)fx.show(s.w,r.point,s.t)
+    else if(!s.combat)for(const dot of r.pellets||[r])targets.mark(dot,s.t)
+    if(r.down)notify('击倒 · '+s.combat.kills+' / 5')
+    if(r.zone&&!s.w.utility){
       const color=r.zone==='head'?'#ff593f':'#fff'
       $('#hit').style.color=color
       $('#feedback').style.color=color
@@ -59,31 +90,47 @@ function hud() {
   $('#heads').textContent=a.heads
   $('#count').textContent=String(s.mag).padStart(2,'0')
   $('#count').style.color=s.mag<Math.min(6,s.capacity)?'#ff974d':''
-  $('#fireMode').textContent=(s.crouch?'蹲姿 · ':'')+(s.automatic?'全自动':'单发')
+  $('#fireMode').textContent=(s.crouch?'蹲姿 · ':'')+(s.w.fastInterval?Math.round(60000/s.interval)+' 发/分':modeNames[s.fireMode])
+  $('#tb').hidden=s.w.fireModes.length<2
   const list=$('#bullets')
+  list.classList.toggle('dense',s.capacity>50)
   if(list.childElementCount!==s.capacity)list.innerHTML='<i></i>'.repeat(s.capacity)
   for(let i=0;i<s.capacity;i++)list.children[i].classList.toggle('used',i>=s.mag)
 }
 function overview(){
   $('#currentGun').textContent=s.w.name
-  $('#caliber').textContent=s.w.ammo+' mm'
-  $('#kit').textContent=scopes[s.kit.scope]+'　·　枪械配件'
+  $('#caliber').textContent=ammoLabel(s.w)
+  const preset=presetNames[presetFor(s.w,s.kit)]
+  $('#kit').textContent=opticName(s.w,s.kit.scope)+' · '+(s.w.utility?'道具':(preset||'自定义')+'配装')
   $('#meters').textContent=s.d
-  $('#less').disabled=!p.range
-  $('#more').disabled=p.range===distances.length-1
+  $('#less').disabled=s.d===distances[0]
+  $('#more').disabled=s.d===distances[s.combat?3:distances.length-1]
+  $('#camera span').textContent=p.third?'第三人称':'第一人称'
+  $('#camera').setAttribute('aria-pressed',p.third)
+  $('#shoulder').hidden=!p.third
+  $('#shoulder').textContent=p.shoulder>0?'右肩':'左肩'
+  $('#track').hidden=p.mode!==1
+  $('#track').textContent=motionNames[p.motion]+' · '+p.speed+' m/s · '+(p.duration?p.duration+' 秒':'自由')+'  ⚙'
+  $('#clock').hidden=p.mode!==1||!active
   document.querySelectorAll('[data-mode]').forEach((b,i)=>{
     b.classList.toggle('on',i===p.mode);b.setAttribute('aria-pressed',i===p.mode)
   })
   $('#sound').innerHTML=icon(p.sound?'volume':'mute')
   $('#sound').title=p.sound?'关闭音效':'开启音效'
   $('#sound').setAttribute('aria-label',$('#sound').title)
-  $('#start span').textContent=s.stats.shots?'继续训练':'开始训练'
-  const keys=touch?[]:[['left','射击'],['right','开镜'],['V','切镜'],['R','换弹'],['B','单连发'],['A D','横移'],['C','蹲起'],[active?'Esc':'Tab',active?'暂停':'配件']]
+  $('#start span').textContent=s.finished?'再练一轮':s.stats.elapsed?'继续训练':'开始训练'
+  const keys=touch?[]:[['left','射击'],['right','开镜'],['V','切镜'],['R','换弹'],p.third?['Q E','换肩']:['B','射击模式'],['A D','横移'],['C','蹲起'],['F','视角'],[active?'Esc':'Tab',active?'暂停':'配装']]
   $('#keys').innerHTML=touch?(active?'':'拖动屏幕瞄准，按住开火键射击'):keys.map(([code,name],i)=>'<span class="'+(i===4||i===5?'optional':'')+'">'+(code.length>3?icon(code):'<kbd>'+code+'</kbd>')+name+'</span>').join('')
   hud();dirty=true
 }
+function equipModels(){
+  model.equip(s.w,s.kit)
+  third.equip(s.w,s.kit)
+}
 function setup(equip=false) {
-  if(equip)model.equip(s.w,s.kit)
+  if(p.mode===3&&s.w.utility){p.gun=0;equip=true}
+  if(equip)equipModels()
+  fx.clear()
   s.reset();targets.reset();feedbackEnd=0
   renderer.shadowMap.needsUpdate=true
   $('#notice').textContent=''
@@ -101,7 +148,7 @@ function resize(){
   camera.aspect=lastAspect
   dirty=true
 }
-function currentFov(){return lerp(p.fov,fovs[s.kit.scope],s.aim)}
+function currentFov(){return lerp(p.fov,zoomFov(s.w,s.kit.scope),s.aim)}
 function draw() {
   const scoped=s.aim>.94&&s.kit.scope>0
   const ads=s.aim>.8
@@ -109,13 +156,20 @@ function draw() {
   camera.fov=2*Math.atan(Math.tan(vh*.5)/Math.max(1.12,lastAspect))/degree
   camera.position.set(s.x,s.y,0)
   camera.rotation.set(s.pitch,-s.yaw,0,'YXZ')
+  const first=third.update(camera,s,p.third,p.shoulder)
   camera.updateProjectionMatrix()
-  targets.update(s.lanes,p.mode,s.d,s.t,p.speed)
+  targets.update(s.lanes,p.mode,s.d,s.t,p.speed,p.motion)
+  arena.update(camera,s,active)
+  fx.update(s.t)
+  if(p.mode===1&&active){
+    const a=s.stats
+    $('#clock').textContent=(s.limit?Math.ceil(s.limit-a.elapsed)+' s · ':'')+'跟枪 '+(a.elapsed?Math.round(a.tracked/a.elapsed*100):0)+'%'
+  }
   if(p.mode===2&&s.stats.hits!==lastHits)renderer.shadowMap.needsUpdate=true
   lastHits=s.stats.hits
   renderer.clear()
   renderer.render(scene,camera)
-  model.render(renderer,lastAspect,s.aim,s.kit.scope,s.kick,s.loading,Math.sin(s.t*3)*.0016,Math.max(0,1-(s.t-s.last)*30))
+  if(first)model.render(renderer,lastAspect,s.aim,s.kit.scope,s.kick,s.loading,Math.sin(s.t*3)*.0016,Math.max(0,1-(s.t-s.last)*30))
   app.classList.toggle('zoom',scoped)
   $('#scope').style.display=scoped?'block':'none'
   $('#sight').classList.toggle('ads',ads)
@@ -157,7 +211,8 @@ function pause() {
   overview()
 }
 async function start() {
-  if(active||panel.open)return
+  if(active||panel.open||$('#listening'))return
+  if(s.finished)setup()
   audioOn(p)
   if(touch||!canvas.requestPointerLock){play(true);return}
   try{await canvas.requestPointerLock({unadjustedMovement:true})}
@@ -179,17 +234,29 @@ function redrawPanel(equip=false) {
   $('#content').scrollTop=top
 }
 function scopeBy(delta) {
-  const n=s.w.type?6:5
-  s.kit.scope=(s.kit.scope+delta+n)%n
-  model.equip(s.w,s.kit)
+  const ids=s.w.slots.scope
+  if(ids.length<2){notify('当前枪械使用固定瞄具');return}
+  s.kit.scope=ids[(ids.indexOf(s.kit.scope)+delta+ids.length)%ids.length]
+  equipModels()
   overview();save()
-  notify(scopes[s.kit.scope])
+  notify(opticName(s.w,s.kit.scope))
 }
 function distance(delta){
-  p.range=clamp(p.range+delta,0,distances.length-1)
+  const next=clamp(distances.indexOf(s.d)+delta,0,s.combat?3:distances.length-1)
+  if(distances[next]===s.d)return
+  p.range=next
   setup()
   if(active)notify(s.d+' 米 · 新一轮')
 }
+function view(side){
+  p.third=side?true:!p.third
+  if(side)p.shoulder=side
+  overview();save()
+  if(active)notify(p.third?'第三人称 · '+(p.shoulder>0?'右肩':'左肩'):'第一人称')
+}
+$('#camera').onclick=()=>view()
+$('#shoulder').onclick=()=>view(-p.shoulder)
+$('#listen').onclick=()=>openListening(p)
 $('#less').onclick=()=>distance(-1)
 $('#more').onclick=()=>distance(1)
 $('#reset').onclick=()=>{setup();notify('本轮已重置')}
@@ -203,19 +270,36 @@ $('#full').onclick=async()=>{
 document.onfullscreenchange=()=>{$('#full').innerHTML=icon(document.fullscreenElement?'exit':'full');resize()}
 $('#start').onclick=start
 canvas.onclick=()=>{if(!active)start()}
-$('#close').onclick=$('#done').onclick=()=>panel.close()
+$('#close').onclick=()=>panel.close()
+$('#done').onclick=()=>{
+  const again=opened==='review'&&s.finished
+  panel.close()
+  if(again)start()
+}
 panel.onclose=()=>{opened='';overview();save();document.activeElement?.blur()}
 document.onclick=e=>{
   const b=e.target.closest('button')
   if(!b)return
-  const {open,mode,key,value}=b.dataset
+  const {open,mode,key,value,family,gun,preset,store,use}=b.dataset
+  if(family){$('#content').innerHTML=equipment(s,family);return}
+  if(gun!=null){p.gun=+gun;redrawPanel(true);return}
+  if(preset!=null){p.kits[p.gun]=kitFor(s.w,+preset);redrawPanel(true);return}
+  if(store!=null){
+    p.saved[+store]=slotKit(p);save()
+    $('#content').innerHTML=equipment(s)
+    $('#foot').textContent='已存入配装 '+('ABC'[+store])
+    return
+  }
+  if(use!=null){if(useSlot(p,+use))redrawPanel(true);return}
+  if(b.id==='resetTune'){delete p.tuning[s.w.slug];showPanel('tune',s);return}
   if(open){openPage(open);return}
   if(b.id==='newRound'){redrawPanel();return}
   if(mode!=null&&p.mode!==+mode){p.mode=+mode;setup()}
   if(key){
     if(key==='zeroIndex')p.zero=value*100
+    else if(key==='seconds')p.duration=+value*30
     else p[key]=+value
-    redrawPanel(key==='gun')
+    redrawPanel()
   }
 }
 panel.onclick=e=>{
@@ -236,7 +320,11 @@ panel.oninput=e=>{
   const el=e.target,key=el.dataset.field
   if(!key||el.value===''||!el.validity.valid)return
   const val=+el.value
-  if(/^s\d$/.test(key))p.scoped[+key[1]]=val
+  if(opened==='tune'){
+    const tune=p.tuning[s.w.slug]??={}
+    tune[key==='verticalKick'?'vertical':key]=val
+    drawPattern(s)
+  }else if(/^s\d$/.test(key))p.scoped[+key[1]]=val
   else p[key]=val
   document.querySelectorAll('[data-field="'+key+'"]').forEach(i=>{if(i!==el)i.value=val})
   if(key==='speed')setup()
@@ -266,11 +354,16 @@ document.addEventListener('mousemove',e=>{
   s.aimBy(e.movementX*v,e.movementY*v*p.vertical)
 })
 document.addEventListener('keydown',e=>{
-  if(panel.open)return
+  if(panel.open||$('#listening'))return
   if(e.code==='Tab'){e.preventDefault();openPage('gun');return}
   if(!active||e.repeat)return
   if(/^Digit[1-7]$/.test(e.code)){
     const slot=Number(e.code.slice(-1))-1
+    if(e.shiftKey&&slot<3){
+      if(useSlot(p,slot)){setup(true);notify('配装 '+('ABC'[slot])+' · '+s.w.name)}
+      else notify(p.saved[slot]?'道具枪仅用于纸靶':'先在配装面板保存方案')
+      return
+    }
     if(slot!==p.gun){p.gun=slot;setup(true);notify(s.w.name+' · 新一轮')}
     return
   }
@@ -280,7 +373,10 @@ document.addEventListener('keydown',e=>{
     case 'KeyD':right=true;break
     case 'KeyR':s.reload();break
     case 'KeyC':s.crouch=!s.crouch;hud();break
-    case 'KeyB':if(!s.w.type){s.automatic=!s.automatic;hud()}else notify('此枪仅支持单发');break
+    case 'KeyB':switchFire();break
+    case 'KeyF':view();break
+    case 'KeyQ':view(-1);break
+    case 'KeyE':view(1);break
     case 'KeyT':setup();notify('已开始新一轮');break
     case 'Home':s.centre();break
     case 'Escape':pause();break
@@ -298,6 +394,13 @@ canvas.onpointermove=e=>{
   finger=e
 }
 canvas.onpointerup=canvas.onpointercancel=()=>{finger=null}
+for(const name of ['goLeft','goRight']){
+  const key=$('#'+name),set=value=>{if(name==='goLeft')left=value;else right=value}
+  key.onpointerdown=e=>{key.setPointerCapture(e.pointerId);set(true)}
+  key.onpointerup=key.onpointercancel=()=>set(false)
+}
+function switchFire(){s.cycle();hud();notify(modeNames[s.fireMode])}
+$('#tb').onclick=switchFire
 $('#ta').onclick=()=>{s.ads=!s.ads&&!s.end}
 $('#tr').onclick=()=>s.reload()
 $('#tc').onclick=()=>{s.crouch=!s.crouch;hud()}
